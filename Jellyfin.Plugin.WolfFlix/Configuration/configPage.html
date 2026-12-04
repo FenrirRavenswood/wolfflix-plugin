@@ -16,12 +16,28 @@
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="TmdbCle">Clé API TMDB (v3)</label>
                         <input id="TmdbCle" type="password" is="emby-input" autocomplete="off" />
-                        <div class="fieldDescription">Pour « À venir » et « Ce qui manque ».</div>
+                        <div class="fieldDescription">Pour « À venir », « Ce qui manque » et les bandes-annonces du thème (plus besoin de la coller dans JS Injector).</div>
                     </div>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="SubdlCle">Clé API SubDL</label>
                         <input id="SubdlCle" type="password" is="emby-input" autocomplete="off" />
                         <div class="fieldDescription">Pour la source « WolfFlix · SubDL ». La source « WolfFlix · Podnapisi » n'a pas besoin de clé. Coche-les dans chaque bibliothèque (Gérer la bibliothèque → Téléchargeurs de sous-titres).</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="YoutubeCle">Clé API YouTube Data v3 (facultative)</label>
+                        <input id="YoutubeCle" type="password" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">Plus de bandes-annonces VF trouvées. Sans clé, le thème passe par les miroirs Invidious.</div>
+                    </div>
+
+                    <h3>Bibliothèques</h3>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label><input is="emby-checkbox" type="checkbox" id="GardienCollections" /><span>Gardien des sagas et cycles</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">Remet tout seul dans leurs collections les films, séries, saisons et épisodes que Jellyfin en sort (fichier réencodé, renommé ou déplacé, saison recréée), et garde l'ordre WolfFlix. Un titre retiré avec « Retirer » n'est jamais remis.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label><input is="emby-checkbox" type="checkbox" id="DossiersDeLivres" /><span>Livres : un dossier avec sous-dossiers reste un dossier</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">Sans ça, Jellyfin prend un dossier qui contient un seul livre pour ce livre : ses sous-dossiers (cycles, hors-séries) disparaissent et le livre prend l'affiche de la saga. Relance une analyse de la bibliothèque Livres après avoir changé ce réglage.</div>
                     </div>
 
                     <h3>Notes IMDb</h3>
@@ -38,6 +54,11 @@
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button"><span>Enregistrer</span></button>
                     </div>
                 </form>
+
+                <h3>Gardien des sagas et cycles</h3>
+                <p id="WolfFlixEtatGardien">…</p>
+                <button is="emby-button" type="button" id="WolfFlixGardien" class="raised emby-button"><span>Vérifier maintenant</span></button>
+                <p class="fieldDescription">Passe après chaque analyse de la médiathèque et toutes les 6 heures. Le détail des titres remis est sur la page « Santé du serveur » du thème.</p>
 
                 <h3>État des notes IMDb</h3>
                 <p id="WolfFlixEtat">…</p>
@@ -74,7 +95,11 @@
                         page.querySelector('#WolfFlixEtatAV').textContent = !av.tmdb ? 'Ajoute ta clé TMDB ci-dessus.'
                             : av.enCours ? 'Calcul en cours' + (av.etape ? ' : ' + av.etape : '') + '…'
                             : (av.aVenir || av.manquants ? av.aVenir + ' à venir, ' + av.manquants + ' manquants. Dernier calcul : ' + new Date(av.maj).toLocaleString('fr-FR') + '.' : 'Pas encore calculé.');
-                        if (n.enCours || st.enCours || av.enCours) setTimeout(etat, 4000);
+                        var g = e.gardien || {};
+                        page.querySelector('#WolfFlixEtatGardien').textContent = g.actif === false ? 'Désactivé.'
+                            : g.enCours ? 'Vérification en cours…'
+                            : (g.dernierPassage && g.dernierPassage.indexOf('0001') !== 0 ? 'Dernier passage : ' + new Date(g.dernierPassage).toLocaleString('fr-FR') + ' · ' + (g.reparations || 0) + ' titre(s) remis au total.' : 'Premier passage dans quelques minutes.');
+                        if (n.enCours || st.enCours || av.enCours || g.enCours) setTimeout(etat, 4000);
                     });
                 }
 
@@ -83,6 +108,9 @@
                     ApiClient.getPluginConfiguration(ID).then(function (c) {
                         page.querySelector('#TmdbCle').value = c.TmdbCle || '';
                         page.querySelector('#SubdlCle').value = c.SubdlCle || '';
+                        page.querySelector('#YoutubeCle').value = c.YoutubeCle || '';
+                        page.querySelector('#GardienCollections').checked = c.GardienCollections !== false;
+                        page.querySelector('#DossiersDeLivres').checked = c.DossiersDeLivres !== false;
                         page.querySelector('#VotesMinSeries').value = c.VotesMinSeries;
                         page.querySelector('#VotesMinFilms').value = c.VotesMinFilms;
                         Dashboard.hideLoadingMsg();
@@ -96,6 +124,9 @@
                     ApiClient.getPluginConfiguration(ID).then(function (c) {
                         c.TmdbCle = page.querySelector('#TmdbCle').value.trim();
                         c.SubdlCle = page.querySelector('#SubdlCle').value.trim();
+                        c.YoutubeCle = page.querySelector('#YoutubeCle').value.trim();
+                        c.GardienCollections = page.querySelector('#GardienCollections').checked;
+                        c.DossiersDeLivres = page.querySelector('#DossiersDeLivres').checked;
                         c.VotesMinSeries = parseInt(page.querySelector('#VotesMinSeries').value, 10) || 5000;
                         c.VotesMinFilms = parseInt(page.querySelector('#VotesMinFilms').value, 10) || 25000;
                         ApiClient.updatePluginConfiguration(ID, c).then(function (r) {
@@ -103,6 +134,12 @@
                         });
                     });
                     return false;
+                });
+
+                page.querySelector('#WolfFlixGardien').addEventListener('click', function () {
+                    ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('WolfFlix/Gardien/Verifier') }).then(function () {
+                        setTimeout(etat, 1500);
+                    });
                 });
 
                 page.querySelector('#WolfFlixAV').addEventListener('click', function () {

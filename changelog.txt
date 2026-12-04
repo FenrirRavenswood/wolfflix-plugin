@@ -1,3 +1,5 @@
+0.9.0 : gardien des sagas et cycles (titres sortis par Jellyfin remis automatiquement, ordre WolfFlix gardé) ; livres : un dossier avec sous-dossiers reste un dossier (bonne couverture, cycles visibles) ; bandes-annonces via la clé TMDB / YouTube de l'extension.
+0.8.0 : journal d'activité (qui regarde quoi, transcodage et pourquoi).
 0.7.0 : santé du serveur (administrateur) ; sagas possibles aussi d'après Wikidata (univers, franchises : MCU complet…).
 0.6.0 : sagas et cycles possibles pour l'administrateur (collections TMDB, univers Wikidata).
 0.5.2 : « À venir » sans doublons (série présente plusieurs fois dans Jellyfin) ; « Ce qui manque » ne signale plus une série complète numérotée autrement que TMDB.

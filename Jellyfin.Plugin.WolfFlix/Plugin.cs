@@ -21,7 +21,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override Guid Id => Guid.Parse("745eb480-581d-4756-a674-5fcb31f4cb01");
 
-    public override string Description => "Données du thème WolfFlix : notes IMDb, avis, à venir, sous-titres.";
+    public override string Description => "Extension du thème WolfFlix : notes IMDb, avis, à venir, sous-titres, suivi, santé du serveur, journal, gardien des sagas et cycles.";
 
     public IEnumerable<PluginPageInfo> GetPages()
     {

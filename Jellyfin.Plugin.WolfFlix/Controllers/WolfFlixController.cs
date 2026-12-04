@@ -6,7 +6,9 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Collections.Concurrent;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.WolfFlix.Controllers;
 
@@ -26,9 +28,15 @@ public class WolfFlixController : ControllerBase
     private readonly Suggestions _suggestions;
     private readonly Sante _sante;
     private readonly Journal _journal;
+    private readonly GardienCollections _gardien;
+    private readonly IHttpClientFactory _http;
+    private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
+    private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|\d+))$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http)
     {
+        _gardien = gardien;
+        _http = http;
         _journal = journal;
         _sante = sante;
         _suivi = suivi;
@@ -62,6 +70,8 @@ public class WolfFlixController : ControllerBase
             version = Plugin.Instance?.Version.ToString() ?? string.Empty,
             notes = new { maj = d.Maj, titres = d.Titres.Count, series = d.Episodes.Count, enCours = _notes.EnCours, etape = _notes.Etape },
             sousTitres = new { analyses = _sousTitres.NbAnalyses, enCours = _sousTitres.EnCours, faits = _sousTitres.Faits, aFaire = _sousTitres.AFaire },
+            youtube = !string.IsNullOrWhiteSpace(Plugin.Instance?.Configuration.YoutubeCle),
+            gardien = new { actif = Plugin.Instance?.Configuration.GardienCollections != false, dernierPassage = _gardien.Donnees.DernierPassage, reparations = _gardien.Donnees.Journal.Count, enCours = _gardien.EnCours },
             aVenir = new { maj = _aVenir.Donnees.Maj, aVenir = _aVenir.Donnees.AVenir.Count, manquants = _aVenir.Donnees.Manquants.Count, enCours = _aVenir.EnCours, etape = _aVenir.Etape, tmdb = !string.IsNullOrWhiteSpace(Plugin.Instance?.Configuration.TmdbCle) }
         });
     }
@@ -523,5 +533,124 @@ public class WolfFlixController : ControllerBase
 
         var depuis = DateTime.UtcNow.AddDays(-Math.Clamp(jours, 1, 3650));
         return Ok(_journal.Lire().Where(l => l.Fin >= depuis).ToList());
+    }
+
+    /// <summary>Gardien des sagas et cycles : dernières réparations (administrateurs).</summary>
+    [HttpGet("Gardien")]
+    public ActionResult LireGardien()
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        var d = _gardien.Donnees;
+        var attente = d.Collections.SelectMany(c => c.Value.Membres
+                .Where(m => d.DernierPassage - m.Value.Vu > TimeSpan.FromMinutes(5))
+                .Select(m => new { collection = c.Value.Nom, collectionId = c.Key, titre = (m.Value.SerieNom.Length > 0 ? m.Value.SerieNom + " — " : string.Empty) + m.Value.Nom, depuis = m.Value.Vu }))
+            .OrderByDescending(x => x.depuis).Take(100).ToList();
+        return Ok(new
+        {
+            actif = Plugin.Instance?.Configuration.GardienCollections != false,
+            enCours = _gardien.EnCours,
+            dernierPassage = d.DernierPassage,
+            collections = d.Collections.Count,
+            journal = d.Journal.Take(100),
+            enAttente = attente
+        });
+    }
+
+    [HttpPost("Gardien/Verifier")]
+    public ActionResult VerifierGardien()
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        _ = Task.Run(() => _gardien.Verifier(CancellationToken.None));
+        return Accepted();
+    }
+
+    private async Task<string?> LireWeb(string url, string cle, TimeSpan duree)
+    {
+        if (CacheWeb.TryGetValue(cle, out var c) && DateTime.UtcNow - c.Quand < duree)
+        {
+            return c.Corps;
+        }
+
+        using var client = _http.CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(10);
+        using var r = await client.GetAsync(url).ConfigureAwait(false);
+        if (!r.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var corps = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
+        if (CacheWeb.Count > 3000)
+        {
+            CacheWeb.Clear();
+        }
+
+        CacheWeb[cle] = (DateTime.UtcNow, corps);
+        return corps;
+    }
+
+    /// <summary>Relais TMDB pour les bandes-annonces : la clé reste sur le serveur (réglages de l'extension).</summary>
+    [HttpGet("Tmdb")]
+    public async Task<ActionResult> Tmdb([FromQuery] string chemin, [FromQuery] string? language, [FromQuery(Name = "include_video_language")] string? langues, [FromQuery(Name = "external_source")] string? source)
+    {
+        var cle = Plugin.Instance?.Configuration.TmdbCle;
+        if (string.IsNullOrWhiteSpace(cle))
+        {
+            return NotFound(new { erreur = "pas de clé TMDB dans les réglages de l'extension" });
+        }
+
+        chemin = (chemin ?? string.Empty).Trim('/');
+        if (!CheminTmdb.IsMatch(chemin) || (source != null && source is not ("imdb_id" or "tvdb_id")))
+        {
+            return BadRequest();
+        }
+
+        var q = "api_key=" + Uri.EscapeDataString(cle.Trim());
+        if (!string.IsNullOrEmpty(language))
+        {
+            q += "&language=" + Uri.EscapeDataString(language);
+        }
+
+        if (!string.IsNullOrEmpty(langues))
+        {
+            q += "&include_video_language=" + Uri.EscapeDataString(langues);
+        }
+
+        if (!string.IsNullOrEmpty(source))
+        {
+            q += "&external_source=" + source;
+        }
+
+        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source, TimeSpan.FromHours(12)).ConfigureAwait(false);
+        return corps == null ? StatusCode(502) : Content(corps, "application/json");
+    }
+
+    /// <summary>Recherche YouTube (si une clé YouTube est enregistrée dans les réglages de l'extension).</summary>
+    [HttpGet("Youtube")]
+    public async Task<ActionResult> Youtube([FromQuery] string q)
+    {
+        var cle = Plugin.Instance?.Configuration.YoutubeCle;
+        if (string.IsNullOrWhiteSpace(cle))
+        {
+            return NotFound(new { erreur = "pas de clé YouTube dans les réglages de l'extension" });
+        }
+
+        if (string.IsNullOrWhiteSpace(q) || q.Length > 200)
+        {
+            return BadRequest();
+        }
+
+        var url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=15&relevanceLanguage=fr&regionCode=FR&q="
+                  + Uri.EscapeDataString(q) + "&key=" + Uri.EscapeDataString(cle.Trim());
+        var corps = await LireWeb(url, "yt|" + q.ToLowerInvariant(), TimeSpan.FromDays(7)).ConfigureAwait(false);
+        return corps == null ? StatusCode(502) : Content(corps, "application/json");
     }
 }

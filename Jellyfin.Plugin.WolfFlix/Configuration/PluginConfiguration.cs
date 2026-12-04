@@ -11,6 +11,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Clé API SubDL, pour les sous-titres.</summary>
     public string SubdlCle { get; set; } = string.Empty;
 
+    /// <summary>Clé API YouTube Data v3 (facultative), pour trouver plus de bandes-annonces VF.</summary>
+    public string YoutubeCle { get; set; } = string.Empty;
+
+    /// <summary>Remettre automatiquement dans leurs sagas / cycles les titres que Jellyfin en sort.</summary>
+    public bool GardienCollections { get; set; } = true;
+
+    /// <summary>Bibliothèques de livres : un dossier avec un seul livre ET des sous-dossiers reste un dossier.</summary>
+    public bool DossiersDeLivres { get; set; } = true;
+
     /// <summary>Votes IMDb minimum pour qu'une série entre dans le classement global.</summary>
     public int VotesMinSeries { get; set; } = 5000;
 

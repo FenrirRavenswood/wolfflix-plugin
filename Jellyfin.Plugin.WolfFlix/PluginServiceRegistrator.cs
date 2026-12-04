@@ -20,6 +20,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Sante>();
         serviceCollection.AddSingleton<Suivi>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Suivi>());
+        serviceCollection.AddSingleton<GardienCollections>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<GardienCollections>());
         serviceCollection.AddSingleton<Journal>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Journal>());
 
