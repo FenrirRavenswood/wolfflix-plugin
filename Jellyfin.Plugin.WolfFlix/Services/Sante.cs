@@ -30,6 +30,9 @@ public sealed class ElementSante
     public string Detail { get; set; } = string.Empty;
 
     public long Taille { get; set; }
+
+    /// <summary>Pistes concernées (VF à vérifier, sous-titres), pour les actions de la page Santé.</summary>
+    public List<PisteInfo>? Pistes { get; set; }
 }
 
 public sealed class AlerteDossier
@@ -59,6 +62,18 @@ public sealed class DonneesSante
 
     public List<ElementSante> SansVf { get; set; } = new();
 
+    /// <summary>Pas de VF sûre, mais des pistes audio sans langue : à écouter.</summary>
+    public List<ElementSante> VfAVerifier { get; set; } = new();
+
+    /// <summary>Films en dessous de 1080p.</summary>
+    public List<ElementSante> PasHd { get; set; } = new();
+
+    public List<ElementSante> SansStComplet { get; set; } = new();
+
+    public List<ElementSante> SansStForce { get; set; } = new();
+
+    public List<ElementSante> StEnDouble { get; set; } = new();
+
     public List<ElementSante> AReencoder { get; set; } = new();
 
     public long GainEstime { get; set; }
@@ -80,12 +95,16 @@ public sealed class Sante
 {
     private const int Max = 300;
     private readonly ILibraryManager _bibliotheque;
+    private readonly PistesAudio _audio;
+    private readonly AnalyseSousTitres _sousTitres;
     private readonly ILogger<Sante> _log;
     private readonly SemaphoreSlim _verrou = new(1, 1);
 
-    public Sante(ILibraryManager bibliotheque, ILogger<Sante> log)
+    public Sante(ILibraryManager bibliotheque, PistesAudio audio, AnalyseSousTitres sousTitres, ILogger<Sante> log)
     {
         _bibliotheque = bibliotheque;
+        _audio = audio;
+        _sousTitres = sousTitres;
         _log = log;
     }
 
@@ -277,6 +296,7 @@ public sealed class Sante
 
             // ---------- Films : VF et fichiers lourds ----------
             var films = titres.OfType<Movie>().ToList();
+            _stEnAttente = 0;
             int n = 0;
             var lourds = new List<ElementSante>();
             foreach (var f in films)
@@ -298,12 +318,26 @@ public sealed class Sante
                     continue;
                 }
 
-                var audios = flux.Where(x => x.Type == MediaStreamType.Audio).ToList();
-                if (audios.Count > 0 && !audios.Any(a => a.Language is "fre" or "fra" or "fr" || (a.Title ?? string.Empty).Contains("fran", StringComparison.OrdinalIgnoreCase)
-                    || (a.Title ?? string.Empty).Contains("VF", StringComparison.Ordinal)))
+                // VF : langue notée, titre de la piste, nom du fichier, déduction ou écoute
+                var audios = _audio.Audios(f, flux);
+                if (audios.Count > 0 && !audios.Any(a => a.Langue == "fre"))
                 {
-                    d.SansVf.Add(Element(f, string.Join(", ", audios.Select(a => a.Language ?? "?").Distinct())));
+                    var e = Element(f, string.Join(", ", audios.Select(a => a.Langue.Length > 0 ? PistesAudio.NomLangue(a.Langue) : "langue non notée")));
+                    e.Pistes = audios;
+                    (audios.Any(a => a.Langue.Length == 0 && !a.Externe) ? d.VfAVerifier : d.SansVf).Add(e);
                 }
+
+                // HD : 1080p au moins (un film en 1920 × 800 est bien du 1080p)
+                var image = flux.FirstOrDefault(x => x.Type == MediaStreamType.Video);
+                if (image?.Width is int largeur && image.Height is int hauteur && largeur > 0 && largeur < 1800 && hauteur < 1000)
+                {
+                    var nom = hauteur >= 700 || largeur >= 1200 ? "720p" : hauteur >= 540 ? "576p" : hauteur >= 470 ? "480p" : hauteur + "p";
+                    var e = Element(f, nom + " · " + largeur + " × " + hauteur);
+                    e.Taille = hauteur; // pour trier, remis à zéro plus bas
+                    d.PasHd.Add(e);
+                }
+
+                SousTitres(d, f, flux);
 
                 long taille = f.Size ?? 0;
                 if (taille <= 0 && !string.IsNullOrEmpty(f.Path) && File.Exists(f.Path))
@@ -346,6 +380,18 @@ public sealed class Sante
             d.Compteurs["nonIdentifies"] = d.NonIdentifies.Count;
             d.Compteurs["doublons"] = d.Doublons.Count;
             d.Compteurs["sansVf"] = d.SansVf.Count;
+            d.Compteurs["vfAVerifier"] = d.VfAVerifier.Count;
+            d.Compteurs["pasHd"] = d.PasHd.Count;
+            d.Compteurs["sansStComplet"] = d.SansStComplet.Count;
+            d.Compteurs["sansStForce"] = d.SansStForce.Count;
+            d.Compteurs["stEnDouble"] = d.StEnDouble.Count;
+            d.Compteurs["stEnAttente"] = _stEnAttente;
+            d.PasHd = d.PasHd.OrderBy(x => x.Taille).ThenBy(x => x.Nom, StringComparer.CurrentCultureIgnoreCase).Take(Max).ToList();
+            d.PasHd.ForEach(x => x.Taille = 0);
+            d.VfAVerifier = d.VfAVerifier.Take(Max).ToList();
+            d.SansStComplet = d.SansStComplet.Take(Max).ToList();
+            d.SansStForce = d.SansStForce.Take(Max).ToList();
+            d.StEnDouble = d.StEnDouble.Take(Max).ToList();
             d.SansAffiche = d.SansAffiche.Take(Max).ToList();
             d.NonIdentifies = d.NonIdentifies.Take(Max).ToList();
             d.Doublons = d.Doublons.Take(Max).ToList();
@@ -359,6 +405,104 @@ public sealed class Sante
             EnCours = false;
             _verrou.Release();
         }
+    }
+
+    private int _stEnAttente;
+
+    /// <summary>Sous-titres français d'un film : complet, forcé, en double.</summary>
+    private void SousTitres(DonneesSante d, Movie f, IReadOnlyList<MediaStream> flux)
+    {
+        var analyses = _sousTitres.Resultats(f);
+        var pistes = new List<PisteInfo>();
+        foreach (var s in flux.Where(x => x.Type == MediaStreamType.Subtitle))
+        {
+            var p = new PisteInfo
+            {
+                Index = s.Index,
+                Type = "Subtitle",
+                Titre = s.Title ?? string.Empty,
+                Codec = (s.Codec ?? string.Empty).ToUpperInvariant(),
+                Externe = s.IsExternal
+            };
+            var code = PistesAudio.Normaliser(s.Language);
+            analyses.TryGetValue(s.Index, out var a);
+            if (code == "fre" || PistesAudio.TitreDitFrancais(s.Title))
+            {
+                p.Langue = "fre";
+                p.Source = code == "fre" ? "fichier" : "titre";
+            }
+            else if (code.Length > 0)
+            {
+                p.Langue = code;
+                p.Source = "fichier";
+            }
+            else if (a != null && a.Langue is "fre" or "eng" or "autre")
+            {
+                p.Langue = a.Langue;
+                p.Source = "texte";
+            }
+
+            var nom = (s.Title ?? string.Empty) + " " + (s.DisplayTitle ?? string.Empty);
+            if (a != null)
+            {
+                p.Classe = a.Classe;
+                p.Repliques = a.Repliques;
+            }
+            else
+            {
+                p.Classe = s.IsForced || AnalyseSousTitres.NomForce().IsMatch(nom) ? "force" : AnalyseSousTitres.NomSdh().IsMatch(nom) || s.IsHearingImpaired ? "sdh" : "?";
+            }
+
+            pistes.Add(p);
+        }
+
+        // Français, ou langue non notée (sous-titres en image : on ne peut pas lire le texte, presque toujours du français ici)
+        var fr = pistes.Where(p => p.Langue == "fre" || p.Langue.Length == 0).ToList();
+        if (fr.Any(p => p.Classe == "?") && _sousTitres.AAnalyser(f))
+        {
+            _stEnAttente++;
+            return; // pas encore analysé : on ne juge pas
+        }
+
+        int complets = fr.Count(p => p.Classe == "complet"), sdh = fr.Count(p => p.Classe == "sdh"), forces = fr.Count(p => p.Classe == "force");
+        string Resume() => fr.Count == 0 ? "aucun sous-titre français" : string.Join(", ", fr.Select(p => (p.Classe switch { "force" => "forcé", "complet" => "complet", "sdh" => "sourds et malentendants", _ => "?" })
+            + (p.Langue.Length == 0 ? " (langue non notée)" : string.Empty)));
+        if (complets + sdh == 0)
+        {
+            d.SansStComplet.Add(AvecPistes(Element(f, Resume()), pistes));
+        }
+
+        if (forces == 0)
+        {
+            d.SansStForce.Add(AvecPistes(Element(f, Resume()), pistes));
+        }
+
+        if (complets >= 2 || forces >= 2 || sdh >= 2)
+        {
+            var quoi = new List<string>();
+            if (complets >= 2)
+            {
+                quoi.Add(complets + " complets");
+            }
+
+            if (forces >= 2)
+            {
+                quoi.Add(forces + " forcés");
+            }
+
+            if (sdh >= 2)
+            {
+                quoi.Add(sdh + " sourds et malentendants");
+            }
+
+            d.StEnDouble.Add(AvecPistes(Element(f, "En double : " + string.Join(", ", quoi)), pistes));
+        }
+    }
+
+    private static ElementSante AvecPistes(ElementSante e, List<PisteInfo> pistes)
+    {
+        e.Pistes = pistes;
+        return e;
     }
 
     private static ElementSante Element(BaseItem t, string detail) => new()

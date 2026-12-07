@@ -17,7 +17,7 @@ public class SanteTache : IScheduledTask
 
     public string Key => "WolfFlixSante";
 
-    public string Description => "Place sur les disques, dossiers disparus des bibliothèques, affiches manquantes, doublons, films sans VF et fichiers à réencoder en priorité.";
+    public string Description => "Place sur les disques, dossiers disparus, affiches manquantes, doublons, films sans VF ou pas en HD, sous-titres français manquants ou en double, fichiers à réencoder en priorité.";
 
     public string Category => "WolfFlix";
 

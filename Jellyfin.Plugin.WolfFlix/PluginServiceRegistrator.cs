@@ -14,6 +14,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<NotesImdb>();
         serviceCollection.AddSingleton<AnalyseSousTitres>();
+        serviceCollection.AddSingleton<PistesAudio>();
+        serviceCollection.AddSingleton<ModificationFichiers>();
         serviceCollection.AddSingleton<Avis>();
         serviceCollection.AddSingleton<AVenir>();
         serviceCollection.AddSingleton<Suggestions>();

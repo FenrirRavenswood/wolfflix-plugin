@@ -30,11 +30,15 @@ public class WolfFlixController : ControllerBase
     private readonly Journal _journal;
     private readonly GardienCollections _gardien;
     private readonly IHttpClientFactory _http;
+    private readonly PistesAudio _audio;
+    private readonly ModificationFichiers _modif;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
     private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|\d+))$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif)
     {
+        _audio = audio;
+        _modif = modif;
         _gardien = gardien;
         _http = http;
         _journal = journal;
@@ -221,6 +225,97 @@ public class WolfFlixController : ControllerBase
         }
 
         return Accepted();
+    }
+
+    /* ---------- Langue des pistes audio (page Santé) ---------- */
+
+    /// <summary>Pistes audio sans langue dans les films sans VF sûre : la page Santé les écoute.</summary>
+    [HttpGet("Pistes/AEcouter")]
+    public ActionResult PistesAEcouter([FromQuery] bool refaire = false)
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        return Ok(_audio.AEcouter(refaire));
+    }
+
+    /// <summary>30 secondes d'une piste audio en WAV 16 kHz mono (pour reconnaître la langue).</summary>
+    [HttpGet("Pistes/Echantillon/{id}")]
+    public async Task<ActionResult> Echantillon([FromRoute] Guid id, [FromQuery] int index, [FromQuery] double debut, CancellationToken annulation)
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        var item = _bibliotheque.GetItemById(id);
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        var wav = await _audio.Echantillon(item, index, debut, annulation).ConfigureAwait(false);
+        return wav == null ? NoContent() : File(wav, "audio/wav");
+    }
+
+    /// <summary>Retient la langue d'une piste audio : reconnue à l'écoute (source=ecoute) ou choisie (source=manuel). Langue vide : oublier.</summary>
+    [HttpPost("Pistes/Langue/{id}")]
+    public ActionResult LanguePiste([FromRoute] Guid id, [FromQuery] int index, [FromQuery] string? langue, [FromQuery] string source = "manuel", [FromQuery] double confiance = 1)
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        var item = _bibliotheque.GetItemById(id);
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        _audio.Retenir(item, index, langue ?? string.Empty, source == "ecoute" ? "ecoute" : "manuel", confiance);
+        return NoContent();
+    }
+
+    /* ---------- Modifier un fichier sans réencoder ---------- */
+
+    /// <summary>Retire des pistes de sous-titres (numéros séparés par des virgules) et/ou écrit la langue des pistes audio reconnues.</summary>
+    [HttpPost("Fichier/Modifier/{id}")]
+    public ActionResult ModifierFichier([FromRoute] Guid id, [FromQuery] string? retirer, [FromQuery] bool langues = false)
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        var item = _bibliotheque.GetItemById(id);
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        var liste = (retirer ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => int.TryParse(x, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var i) ? i : -1)
+            .Where(i => i >= 0).ToList();
+        if (liste.Count == 0 && !langues)
+        {
+            return BadRequest();
+        }
+
+        return _modif.Lancer(item, liste, langues) ? Accepted() : Conflict(new { message = "Une autre modification est en cours." });
+    }
+
+    [HttpGet("Fichier/Etat")]
+    public ActionResult LireEtatModification()
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        return Ok(_modif.Etat);
     }
 
     /* ---------- Avis du WolfFlix ---------- */

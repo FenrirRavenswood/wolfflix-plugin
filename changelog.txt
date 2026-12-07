@@ -1,3 +1,4 @@
+0.10.0 : santé — VF reconnue même quand la piste n'est pas notée (titre, nom du fichier, déduction, écoute dans la page Santé), films pas en HD, sous-titres français complets / forcés manquants ou en double (pistes sans langue analysées) ; retrait d'une piste de sous-titres et écriture de la langue dans le fichier sans réencoder.
 0.9.0 : gardien des sagas et cycles (titres sortis par Jellyfin remis automatiquement, ordre WolfFlix gardé) ; livres : un dossier avec sous-dossiers reste un dossier (bonne couverture, cycles visibles) ; bandes-annonces via la clé TMDB / YouTube de l'extension.
 0.8.0 : journal d'activité (qui regarde quoi, transcodage et pourquoi).
 0.7.0 : santé du serveur (administrateur) ; sagas possibles aussi d'après Wikidata (univers, franchises : MCU complet…).
