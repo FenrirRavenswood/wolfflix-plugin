@@ -42,7 +42,7 @@ public sealed partial class Allocine
     [GeneratedRegex(@"\s+")]
     private static partial Regex Espaces();
 
-    [GeneratedRegex(@"secrets? de tournage|films? les plus|s[ée]ries? les plus|vid[ée]os?|newsletter|bandes?-annonces?|commentaires?|prochainement|meilleurs|^top\b|^voir|^lire|^suivez|^les films|^les s[ée]ries|acteurs?$|casting|critiques?|^news|^article|publicit|^\d+ secrets?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"synopsis|regarder|derni[eè]res? news|acteurs et actrices|infos? techniques?|si vous aimez|casting complet|[ée]quipe technique|photos|vod|blu-?ray|dvd|o[uù] voir|s[ée]ances|^avis|spectateurs|presse|secrets? de tournage|films? les plus|s[ée]ries? les plus|vid[ée]os?|newsletter|bandes?-annonces?|commentaires?|prochainement|meilleurs|^top\b|^voir|^lire|^suivez|^les films|^les s[ée]ries|acteurs?$|casting|critiques?|^news|^article|publicit|^\d+ secrets?", RegexOptions.IgnoreCase)]
     private static partial Regex TitreGenerique();
 
     private static string Texte(string html)
@@ -72,7 +72,9 @@ public sealed partial class Allocine
             req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36");
             req.Headers.TryAddWithoutValidation("Accept-Language", "fr-FR,fr;q=0.9");
             using var r = await client.SendAsync(req, annulation).ConfigureAwait(false);
-            if (r.IsSuccessStatusCode)
+            // Film sans secrets de tournage : AlloCiné renvoie vers la fiche du film (synopsis, VOD, news…) : rien à garder
+            var finale = r.RequestMessage?.RequestUri?.AbsolutePath ?? string.Empty;
+            if (r.IsSuccessStatusCode && finale.Contains("secrets-tournage", StringComparison.OrdinalIgnoreCase))
             {
                 var html = Bruit().Replace(await r.Content.ReadAsStringAsync(annulation).ConfigureAwait(false), " ");
                 foreach (Match m in Blocs().Matches(html))

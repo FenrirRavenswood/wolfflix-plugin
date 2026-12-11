@@ -36,7 +36,7 @@ public class WolfFlixController : ControllerBase
     private readonly Allocine _allocine;
     private readonly Generiques _generiques;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
-    private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids))$", RegexOptions.Compiled);
+    private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids)|search/(person|movie|tv))$", RegexOptions.Compiled);
 
     private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
@@ -708,7 +708,9 @@ public class WolfFlixController : ControllerBase
         [FromQuery(Name = "include_video_language")] string? langues,
         [FromQuery(Name = "external_source")] string? source,
         [FromQuery(Name = "append_to_response")] string? ajouts,
-        [FromQuery(Name = "include_image_language")] string? languesImages)
+        [FromQuery(Name = "include_image_language")] string? languesImages,
+        [FromQuery] string? query,
+        [FromQuery] int? year)
     {
         var cle = Plugin.Instance?.Configuration.TmdbCle;
         if (string.IsNullOrWhiteSpace(cle))
@@ -740,6 +742,21 @@ public class WolfFlixController : ControllerBase
             q += "&external_source=" + source;
         }
 
+        if (!string.IsNullOrEmpty(query))
+        {
+            if (query.Length > 120)
+            {
+                return BadRequest();
+            }
+
+            q += "&query=" + Uri.EscapeDataString(query);
+        }
+
+        if (year is > 1800 and < 2200)
+        {
+            q += "&year=" + year.Value;
+        }
+
         if (!string.IsNullOrEmpty(ajouts))
         {
             q += "&append_to_response=" + ajouts;
@@ -752,7 +769,7 @@ public class WolfFlixController : ControllerBase
 
         // Fiches (distribution, images, personnes) : gardées 3 jours ; vidéos : 12 h
         var duree = chemin.EndsWith("videos", StringComparison.Ordinal) ? TimeSpan.FromHours(12) : TimeSpan.FromDays(3);
-        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source + "|" + ajouts + "|" + languesImages, duree).ConfigureAwait(false);
+        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source + "|" + ajouts + "|" + languesImages + "|" + query + "|" + year, duree).ConfigureAwait(false);
         return corps == null ? StatusCode(502) : Content(corps, "application/json");
     }
 
@@ -814,10 +831,10 @@ public class WolfFlixController : ControllerBase
     public ActionResult EtatGeneriques()
     {
         var c = _generiques.Compter();
-        return Ok(new { enCours = _generiques.EnCours, etape = _generiques.Etape, episodes = c.Episodes, intros = c.Intros, generiques = c.Generiques });
+        return Ok(new { enCours = _generiques.EnCours, etape = _generiques.Etape, titres = c.Titres, intros = c.Intros, generiques = c.Generiques, verifies = c.Verifies });
     }
 
-    /// <summary>Intros et génériques d'un épisode (secondes).</summary>
+    /// <summary>Intros, rappels, aperçus et génériques retenus pour un épisode ou un film (secondes, sources).</summary>
     [HttpGet("Generiques/{id}")]
     public ActionResult GeneriquesEpisode([FromRoute] Guid id)
     {
@@ -827,8 +844,7 @@ public class WolfFlixController : ControllerBase
             return NotFound();
         }
 
-        var s = _generiques.Lire(item);
-        return Ok(new { analyse = s != null, introDebut = s?.IntroDebut, introFin = s?.IntroFin, generiqueDebut = s?.GeneriqueDebut, generiqueFin = s?.GeneriqueFin, manuel = s?.Manuel ?? false });
+        return Ok(new { moments = _generiques.Retenus(item).Select(m => new { type = m.Type, debut = m.Debut, fin = m.Fin, sources = m.Sources, verifie = m.Verifie }) });
     }
 
     /// <summary>Correction de l'administrateur pour un épisode (valeurs absentes = pas d'intro / pas de générique).</summary>
