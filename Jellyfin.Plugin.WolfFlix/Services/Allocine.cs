@@ -42,7 +42,7 @@ public sealed partial class Allocine
     [GeneratedRegex(@"\s+")]
     private static partial Regex Espaces();
 
-    [GeneratedRegex(@"synopsis|regarder|derni[eè]res? news|acteurs et actrices|infos? techniques?|si vous aimez|casting complet|[ée]quipe technique|photos|vod|blu-?ray|dvd|o[uù] voir|s[ée]ances|^avis|spectateurs|presse|secrets? de tournage|films? les plus|s[ée]ries? les plus|vid[ée]os?|newsletter|bandes?-annonces?|commentaires?|prochainement|meilleurs|^top\b|^voir|^lire|^suivez|^les films|^les s[ée]ries|acteurs?$|casting|critiques?|^news|^article|publicit|^\d+ secrets?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"synopsis|regarder|derni[eè]res? news|acteurs et actrices|infos? techniques?|si vous aimez|casting complet|[ée]quipe technique|photos|vod|blu-?ray|dvd|o[uù] voir|s[ée]ances|^avis|spectateurs|presse|secrets? de tournage|[àa] l'affiche|derniers?|r[ée]cents?|autres films|du m[êe]me|plus populaires|films? les plus|s[ée]ries? les plus|vid[ée]os?|newsletter|bandes?-annonces?|commentaires?|prochainement|meilleurs|^top\b|^voir|^lire|^suivez|^les films|^les s[ée]ries|acteurs?$|casting|critiques?|^news|^article|publicit|^\d+ secrets?", RegexOptions.IgnoreCase)]
     private static partial Regex TitreGenerique();
 
     private static string Texte(string html)
@@ -81,7 +81,18 @@ public sealed partial class Allocine
                 {
                     var titre = Texte(m.Groups["t"].Value);
                     var texte = Texte(m.Groups["c"].Value).Replace("Publicité", string.Empty, StringComparison.Ordinal).Trim();
-                    if (titre.Length < 3 || titre.Length > 120 || TitreGenerique().IsMatch(titre) || texte.Length < 40 || texte.Length > 3000)
+                    if (TitreGenerique().IsMatch(titre))
+                    {
+                        // Après les secrets du film viennent ceux d'autres films (« à l'affiche »…) : on s'arrête là
+                        if (liste.Count > 0)
+                        {
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    if (titre.Length < 3 || titre.Length > 120 || texte.Length < 40 || texte.Length > 3000)
                     {
                         continue;
                     }

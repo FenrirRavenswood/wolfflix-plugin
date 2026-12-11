@@ -1,3 +1,4 @@
+0.14.0 : AlloCiné — on s'arrête aux secrets d'autres films (anecdotes hors sujet).
 0.13.0 : intros, rappels, aperçus et génériques aussi pour les FILMS, en croisant plusieurs sources (chapitres du fichier, TheIntroDB, SkipDB, empreinte audio, images de fin) — un moment est « vérifié » quand deux sources sont d'accord ; AlloCiné : plus de faux secrets de tournage quand le film n'en a pas ; recherche de personnes (voix françaises).
 0.12.0 : intros et génériques des séries trouvés par empreinte audio (tâche « Intros et génériques des séries », bouton « Passer » du lecteur) ; secrets de tournage AlloCiné ; traduction en français des infos trouvées en anglais.
 0.11.0 : fiches complètes — le relais TMDB donne aussi la distribution complète, les images, les infos de production et les fiches des acteurs (biographie, filmographie) ; correctif : une piste marquée « VO » n'est plus écrite comme langue dans le fichier.
