@@ -115,7 +115,7 @@ public sealed class ModificationFichiers
         var decisions = _audio.Decisions(item);
         if (ecrireLangues)
         {
-            foreach (var a in _audio.Audios(item, flux).Where(x => !x.Externe && x.Langue.Length > 0 && x.Source is "ecoute" or "manuel" or "nom" or "deduction" or "titre"))
+            foreach (var a in _audio.Audios(item, flux).Where(x => !x.Externe && x.Langue.Length > 0 && x.Langue != "vo" && x.Source is "ecoute" or "manuel" or "nom" or "deduction" or "titre"))
             {
                 var notee = PistesAudio.Normaliser(flux.First(s => s.Index == a.Index).Language);
                 if (notee != a.Langue)

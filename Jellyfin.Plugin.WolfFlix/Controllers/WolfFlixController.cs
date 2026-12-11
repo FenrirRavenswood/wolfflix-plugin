@@ -33,7 +33,9 @@ public class WolfFlixController : ControllerBase
     private readonly PistesAudio _audio;
     private readonly ModificationFichiers _modif;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
-    private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|\d+))$", RegexOptions.Compiled);
+    private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids))$", RegexOptions.Compiled);
+
+    private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
     public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif)
     {
@@ -694,7 +696,13 @@ public class WolfFlixController : ControllerBase
 
     /// <summary>Relais TMDB pour les bandes-annonces : la clé reste sur le serveur (réglages de l'extension).</summary>
     [HttpGet("Tmdb")]
-    public async Task<ActionResult> Tmdb([FromQuery] string chemin, [FromQuery] string? language, [FromQuery(Name = "include_video_language")] string? langues, [FromQuery(Name = "external_source")] string? source)
+    public async Task<ActionResult> Tmdb(
+        [FromQuery] string chemin,
+        [FromQuery] string? language,
+        [FromQuery(Name = "include_video_language")] string? langues,
+        [FromQuery(Name = "external_source")] string? source,
+        [FromQuery(Name = "append_to_response")] string? ajouts,
+        [FromQuery(Name = "include_image_language")] string? languesImages)
     {
         var cle = Plugin.Instance?.Configuration.TmdbCle;
         if (string.IsNullOrWhiteSpace(cle))
@@ -703,7 +711,9 @@ public class WolfFlixController : ControllerBase
         }
 
         chemin = (chemin ?? string.Empty).Trim('/');
-        if (!CheminTmdb.IsMatch(chemin) || (source != null && source is not ("imdb_id" or "tvdb_id")))
+        if (!CheminTmdb.IsMatch(chemin) || (source != null && source is not ("imdb_id" or "tvdb_id"))
+            || (ajouts != null && !ParamTmdb.IsMatch(ajouts)) || (languesImages != null && !ParamTmdb.IsMatch(languesImages))
+            || (language != null && !ParamTmdb.IsMatch(language.ToLowerInvariant())))
         {
             return BadRequest();
         }
@@ -724,7 +734,19 @@ public class WolfFlixController : ControllerBase
             q += "&external_source=" + source;
         }
 
-        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source, TimeSpan.FromHours(12)).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(ajouts))
+        {
+            q += "&append_to_response=" + ajouts;
+        }
+
+        if (!string.IsNullOrEmpty(languesImages))
+        {
+            q += "&include_image_language=" + languesImages;
+        }
+
+        // Fiches (distribution, images, personnes) : gardées 3 jours ; vidéos : 12 h
+        var duree = chemin.EndsWith("videos", StringComparison.Ordinal) ? TimeSpan.FromHours(12) : TimeSpan.FromDays(3);
+        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source + "|" + ajouts + "|" + languesImages, duree).ConfigureAwait(false);
         return corps == null ? StatusCode(502) : Content(corps, "application/json");
     }
 

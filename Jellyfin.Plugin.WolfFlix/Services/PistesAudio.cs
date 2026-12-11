@@ -124,7 +124,7 @@ public sealed partial class PistesAudio
 
     private static readonly Dictionary<string, string> NomsLangues = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["fre"] = "français", ["eng"] = "anglais", ["spa"] = "espagnol", ["ger"] = "allemand", ["ita"] = "italien", ["jpn"] = "japonais",
+        ["fre"] = "français", ["vo"] = "VO (pas la VF)", ["eng"] = "anglais", ["spa"] = "espagnol", ["ger"] = "allemand", ["ita"] = "italien", ["jpn"] = "japonais",
         ["kor"] = "coréen", ["chi"] = "chinois", ["rus"] = "russe", ["por"] = "portugais", ["dut"] = "néerlandais", ["swe"] = "suédois",
         ["dan"] = "danois", ["nor"] = "norvégien", ["fin"] = "finnois", ["pol"] = "polonais", ["tur"] = "turc", ["ara"] = "arabe",
         ["hin"] = "hindi", ["heb"] = "hébreu", ["gre"] = "grec", ["cze"] = "tchèque", ["hun"] = "hongrois", ["tha"] = "thaï",
