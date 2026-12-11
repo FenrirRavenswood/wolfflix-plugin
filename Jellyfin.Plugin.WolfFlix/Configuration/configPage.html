@@ -30,6 +30,12 @@
                         <div class="fieldDescription">Plus de bandes-annonces VF trouvées. Sans clé, le thème passe par les miroirs Invidious.</div>
                     </div>
 
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="OmdbCle">Clé API OMDb (facultative)</label>
+                        <input id="OmdbCle" type="password" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">Gratuite sur omdbapi.com (1 000 demandes par jour). Ajoute aux fiches les notes IMDb, Rotten Tomatoes et Metacritic, les récompenses et le box-office américain.</div>
+                    </div>
+
                     <h3>Bibliothèques</h3>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label><input is="emby-checkbox" type="checkbox" id="GardienCollections" /><span>Gardien des sagas et cycles</span></label>
@@ -109,6 +115,7 @@
                         page.querySelector('#TmdbCle').value = c.TmdbCle || '';
                         page.querySelector('#SubdlCle').value = c.SubdlCle || '';
                         page.querySelector('#YoutubeCle').value = c.YoutubeCle || '';
+                        page.querySelector('#OmdbCle').value = c.OmdbCle || '';
                         page.querySelector('#GardienCollections').checked = c.GardienCollections !== false;
                         page.querySelector('#DossiersDeLivres').checked = c.DossiersDeLivres !== false;
                         page.querySelector('#VotesMinSeries').value = c.VotesMinSeries;
@@ -125,6 +132,7 @@
                         c.TmdbCle = page.querySelector('#TmdbCle').value.trim();
                         c.SubdlCle = page.querySelector('#SubdlCle').value.trim();
                         c.YoutubeCle = page.querySelector('#YoutubeCle').value.trim();
+                        c.OmdbCle = page.querySelector('#OmdbCle').value.trim();
                         c.GardienCollections = page.querySelector('#GardienCollections').checked;
                         c.DossiersDeLivres = page.querySelector('#DossiersDeLivres').checked;
                         c.VotesMinSeries = parseInt(page.querySelector('#VotesMinSeries').value, 10) || 5000;

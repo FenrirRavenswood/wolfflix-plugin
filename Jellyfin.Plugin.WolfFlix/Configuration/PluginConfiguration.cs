@@ -14,6 +14,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Clé API YouTube Data v3 (facultative), pour trouver plus de bandes-annonces VF.</summary>
     public string YoutubeCle { get; set; } = string.Empty;
 
+    /// <summary>Clé API OMDb (facultative, gratuite) : notes IMDb / Rotten Tomatoes / Metacritic, récompenses.</summary>
+    public string OmdbCle { get; set; } = string.Empty;
+
     /// <summary>Remettre automatiquement dans leurs sagas / cycles les titres que Jellyfin en sort.</summary>
     public bool GardienCollections { get; set; } = true;
 

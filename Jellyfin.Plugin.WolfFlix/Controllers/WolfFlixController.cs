@@ -34,14 +34,16 @@ public class WolfFlixController : ControllerBase
     private readonly ModificationFichiers _modif;
     private readonly Traduction _traduction;
     private readonly Allocine _allocine;
+    private readonly WikiDoublage _wikiDoublage;
     private readonly Generiques _generiques;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
     private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids)|search/(person|movie|tv))$", RegexOptions.Compiled);
 
     private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques, WikiDoublage wikiDoublage)
     {
+        _wikiDoublage = wikiDoublage;
         _traduction = traduction;
         _allocine = allocine;
         _generiques = generiques;
@@ -792,6 +794,38 @@ public class WolfFlixController : ControllerBase
                   + Uri.EscapeDataString(q) + "&key=" + Uri.EscapeDataString(cle.Trim());
         var corps = await LireWeb(url, "yt|" + q.ToLowerInvariant(), TimeSpan.FromDays(7)).ConfigureAwait(false);
         return corps == null ? StatusCode(502) : Content(corps, "application/json");
+    }
+
+    /// <summary>OMDb (clé facultative dans les réglages) : notes, récompenses, box-office. Gardé 7 jours.</summary>
+    [HttpGet("Omdb")]
+    public async Task<ActionResult> Omdb([FromQuery] string imdb)
+    {
+        var cle = Plugin.Instance?.Configuration.OmdbCle;
+        if (string.IsNullOrWhiteSpace(cle))
+        {
+            return NotFound(new { erreur = "pas de clé OMDb dans les réglages de l'extension" });
+        }
+
+        if (string.IsNullOrEmpty(imdb) || !System.Text.RegularExpressions.Regex.IsMatch(imdb, @"^tt\d{5,10}$"))
+        {
+            return BadRequest();
+        }
+
+        var corps = await LireWeb("https://www.omdbapi.com/?i=" + imdb + "&tomatoes=true&apikey=" + Uri.EscapeDataString(cle.Trim()), "omdb|" + imdb, TimeSpan.FromDays(7)).ConfigureAwait(false);
+        return corps == null ? StatusCode(502) : Content(corps, "application/json");
+    }
+
+    /// <summary>Voix française (France) d'un acteur dans un film ou une série, d'après le Wiki Doublage francophone.</summary>
+    [HttpGet("Voix")]
+    public async Task<ActionResult> Voix([FromQuery] string acteur, [FromQuery] string titres, [FromQuery] int? annee, CancellationToken annulation)
+    {
+        if (string.IsNullOrWhiteSpace(acteur) || acteur.Length > 100 || string.IsNullOrWhiteSpace(titres) || titres.Length > 400)
+        {
+            return BadRequest();
+        }
+
+        var c = await _wikiDoublage.Trouver(acteur.Trim(), titres.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), annee, annulation).ConfigureAwait(false);
+        return Ok(new { comedien = c, source = "Wiki Doublage francophone" });
     }
 
     /// <summary>Corps de « Traduire » : textes à mettre en français.</summary>

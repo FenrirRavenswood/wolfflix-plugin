@@ -27,6 +27,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<GardienCollections>());
         serviceCollection.AddSingleton<Traduction>();
         serviceCollection.AddSingleton<Allocine>();
+        serviceCollection.AddSingleton<WikiDoublage>();
         serviceCollection.AddSingleton<Generiques>();
         serviceCollection.AddSingleton<IMediaSegmentProvider, FournisseurSegments>();
         serviceCollection.AddSingleton<Journal>();
