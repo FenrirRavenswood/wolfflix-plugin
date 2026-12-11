@@ -32,13 +32,19 @@ public class WolfFlixController : ControllerBase
     private readonly IHttpClientFactory _http;
     private readonly PistesAudio _audio;
     private readonly ModificationFichiers _modif;
+    private readonly Traduction _traduction;
+    private readonly Allocine _allocine;
+    private readonly Generiques _generiques;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
     private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids))$", RegexOptions.Compiled);
 
     private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques)
     {
+        _traduction = traduction;
+        _allocine = allocine;
+        _generiques = generiques;
         _audio = audio;
         _modif = modif;
         _gardien = gardien;
@@ -769,5 +775,78 @@ public class WolfFlixController : ControllerBase
                   + Uri.EscapeDataString(q) + "&key=" + Uri.EscapeDataString(cle.Trim());
         var corps = await LireWeb(url, "yt|" + q.ToLowerInvariant(), TimeSpan.FromDays(7)).ConfigureAwait(false);
         return corps == null ? StatusCode(502) : Content(corps, "application/json");
+    }
+
+    /// <summary>Corps de « Traduire » : textes à mettre en français.</summary>
+    public sealed class DemandeTraduction
+    {
+        public List<string> Textes { get; set; } = new();
+    }
+
+    /// <summary>Traduit en français (anecdotes, biographies, mots-clés trouvés en anglais). 60 textes au plus.</summary>
+    [HttpPost("Traduire")]
+    public async Task<ActionResult> Traduire([FromBody] DemandeTraduction demande, CancellationToken annulation)
+    {
+        if (demande?.Textes == null || demande.Textes.Count > 60 || demande.Textes.Sum(t => (t ?? string.Empty).Length) > 60000)
+        {
+            return BadRequest();
+        }
+
+        var r = await _traduction.Traduire(demande.Textes, annulation).ConfigureAwait(false);
+        return Ok(new { textes = r });
+    }
+
+    /// <summary>Secrets de tournage AlloCiné (identifiant AlloCiné donné par Wikidata).</summary>
+    [HttpGet("Allocine")]
+    public async Task<ActionResult> SecretsAllocine([FromQuery] long id, [FromQuery] bool serie, CancellationToken annulation)
+    {
+        if (id <= 0)
+        {
+            return BadRequest();
+        }
+
+        var l = await _allocine.Secrets(id, serie, annulation).ConfigureAwait(false);
+        return Ok(new { anecdotes = l.Select(a => new { titre = a.Titre, texte = a.Texte }) });
+    }
+
+    /// <summary>Intros et génériques : état de l'analyse.</summary>
+    [HttpGet("Generiques")]
+    public ActionResult EtatGeneriques()
+    {
+        var c = _generiques.Compter();
+        return Ok(new { enCours = _generiques.EnCours, etape = _generiques.Etape, episodes = c.Episodes, intros = c.Intros, generiques = c.Generiques });
+    }
+
+    /// <summary>Intros et génériques d'un épisode (secondes).</summary>
+    [HttpGet("Generiques/{id}")]
+    public ActionResult GeneriquesEpisode([FromRoute] Guid id)
+    {
+        var item = _bibliotheque.GetItemById(id);
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        var s = _generiques.Lire(item);
+        return Ok(new { analyse = s != null, introDebut = s?.IntroDebut, introFin = s?.IntroFin, generiqueDebut = s?.GeneriqueDebut, generiqueFin = s?.GeneriqueFin, manuel = s?.Manuel ?? false });
+    }
+
+    /// <summary>Correction de l'administrateur pour un épisode (valeurs absentes = pas d'intro / pas de générique).</summary>
+    [HttpPost("Generiques/{id}")]
+    public ActionResult CorrigerGeneriques([FromRoute] Guid id, [FromQuery] double? introDebut, [FromQuery] double? introFin, [FromQuery] double? generiqueDebut, [FromQuery] double? generiqueFin)
+    {
+        if (!EstAdmin)
+        {
+            return Forbid();
+        }
+
+        var item = _bibliotheque.GetItemById(id);
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        _generiques.Corriger(item, introDebut, introFin, generiqueDebut, generiqueFin);
+        return Ok();
     }
 }

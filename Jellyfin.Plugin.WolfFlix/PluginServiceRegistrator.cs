@@ -1,5 +1,6 @@
 using Jellyfin.Plugin.WolfFlix.Services;
 using Jellyfin.Plugin.WolfFlix.SousTitres;
+using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
@@ -24,6 +25,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Suivi>());
         serviceCollection.AddSingleton<GardienCollections>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<GardienCollections>());
+        serviceCollection.AddSingleton<Traduction>();
+        serviceCollection.AddSingleton<Allocine>();
+        serviceCollection.AddSingleton<Generiques>();
+        serviceCollection.AddSingleton<IMediaSegmentProvider, FournisseurSegments>();
         serviceCollection.AddSingleton<Journal>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Journal>());
 
