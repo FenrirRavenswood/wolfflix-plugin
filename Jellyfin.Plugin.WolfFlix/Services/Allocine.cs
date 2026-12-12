@@ -36,6 +36,10 @@ public sealed partial class Allocine
     [GeneratedRegex(@"<h2\b[^>]*>(?<t>.*?)</h2>(?<c>.*?)(?=<h2\b|$)", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex Blocs();
 
+    /// <summary>Ce qui suit la dernière anecdote sur la page (autres films, bandes-annonces, actus) : coupé.</summary>
+    [GeneratedRegex(@"\s*(Les secrets de tournage des films|Secrets de tournage des films|Trailers des films|Bandes?-annonces des films|Toutes les actus|Back to Top|Actus Tournages|Voir (tous )?les secrets|Les films les plus populaires|Prochainement au cin[ée]ma|Newsletter|Suivez-nous).*$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex Queue();
+
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex Balises();
 
@@ -80,7 +84,12 @@ public sealed partial class Allocine
                 foreach (Match m in Blocs().Matches(html))
                 {
                     var titre = Texte(m.Groups["t"].Value);
-                    var texte = Texte(m.Groups["c"].Value).Replace("Publicité", string.Empty, StringComparison.Ordinal).Trim();
+                    var texte = Queue().Replace(Texte(m.Groups["c"].Value).Replace("Publicité", string.Empty, StringComparison.Ordinal), string.Empty).Trim();
+                    // Une anecdote AlloCiné tient en quelques phrases : un bloc énorme a avalé le reste de la page
+                    if (texte.Length > 1500)
+                    {
+                        continue;
+                    }
                     if (TitreGenerique().IsMatch(titre))
                     {
                         // Après les secrets du film viennent ceux d'autres films (« à l'affiche »…) : on s'arrête là

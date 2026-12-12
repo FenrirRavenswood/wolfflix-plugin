@@ -1,3 +1,4 @@
+0.16.0 : AlloCiné — la dernière anecdote n'avale plus le reste de la page (autres films, bandes-annonces, actus) ; Wiki Doublage — recherche plus souple en second essai.
 0.15.0 : voix françaises depuis le Wiki Doublage francophone (vérifiées dans la voxographie, comédiens québécois écartés) ; clé OMDb facultative (notes IMDb, Rotten Tomatoes, Metacritic, récompenses).
 0.14.0 : AlloCiné — on s'arrête aux secrets d'autres films (anecdotes hors sujet).
 0.13.0 : intros, rappels, aperçus et génériques aussi pour les FILMS, en croisant plusieurs sources (chapitres du fichier, TheIntroDB, SkipDB, empreinte audio, images de fin) — un moment est « vérifié » quand deux sources sont d'accord ; AlloCiné : plus de faux secrets de tournage quand le film n'en a pas ; recherche de personnes (voix françaises).

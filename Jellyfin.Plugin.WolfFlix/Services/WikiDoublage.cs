@@ -86,8 +86,10 @@ public sealed partial class WikiDoublage
         var vues = new HashSet<string>();
         foreach (var titre in titres.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(3))
         {
-            var q = "\"" + acteur + "\" \"" + titre + "\"";
-            using var doc = await Lire(Api + "?action=query&list=search&srlimit=6&format=json&srsearch=" + Uri.EscapeDataString(q), annulation).ConfigureAwait(false);
+            // D'abord la recherche exacte (« acteur » « titre »), puis une recherche plus souple
+            foreach (var q in new[] { "\"" + acteur + "\" \"" + titre + "\"", acteur + " " + titre })
+            {
+            using var doc = await Lire(Api + "?action=query&list=search&srlimit=8&srwhat=text&format=json&srsearch=" + Uri.EscapeDataString(q), annulation).ConfigureAwait(false);
             if (doc == null || !doc.RootElement.TryGetProperty("query", out var qq) || !qq.TryGetProperty("search", out var res))
             {
                 continue;
@@ -106,6 +108,12 @@ public sealed partial class WikiDoublage
                     trouve = Parentheses().Replace(page, string.Empty);
                     break;
                 }
+            }
+
+            if (trouve != null)
+            {
+                break;
+            }
             }
 
             if (trouve != null)
