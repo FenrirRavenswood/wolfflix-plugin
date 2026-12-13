@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -69,10 +70,27 @@ public sealed class Fiches
     private static string Fichier(string cle)
         => Path.Combine(Dossier, Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(cle))).ToLowerInvariant() + ".json");
 
+    /// <summary>Mémos compressés (gzip) : 5 à 10 fois moins de place sur le disque.</summary>
+    private static string FichierGz(string cle) => Fichier(cle) + ".gz";
+
     public string? LireMemo(string cle, TimeSpan duree)
     {
         try
         {
+            var gz = FichierGz(cle);
+            if (File.Exists(gz))
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(gz) > duree)
+                {
+                    return null;
+                }
+
+                using var flux = File.OpenRead(gz);
+                using var dez = new GZipStream(flux, CompressionMode.Decompress);
+                using var lecteur = new StreamReader(dez, Encoding.UTF8);
+                return lecteur.ReadToEnd();
+            }
+
             var f = Fichier(cle);
             if (!File.Exists(f) || DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > duree)
             {
@@ -104,9 +122,21 @@ public sealed class Fiches
                 // seulement du JSON valide
             }
 
-            var f = Fichier(cle);
-            File.WriteAllText(f + ".tmp", json);
+            var f = FichierGz(cle);
+            using (var flux = File.Create(f + ".tmp"))
+            using (var gz = new GZipStream(flux, CompressionLevel.Fastest))
+            {
+                var octets = Encoding.UTF8.GetBytes(json);
+                gz.Write(octets, 0, octets.Length);
+            }
+
             File.Move(f + ".tmp", f, true);
+            var ancien = Fichier(cle);
+            if (File.Exists(ancien))
+            {
+                File.Delete(ancien);
+            }
+
             return true;
         }
         catch (Exception e)
@@ -121,7 +151,7 @@ public sealed class Fiches
     {
         try
         {
-            foreach (var f in Directory.EnumerateFiles(Dossier, "*.json"))
+            foreach (var f in Directory.EnumerateFiles(Dossier, "*.json").Concat(Directory.EnumerateFiles(Dossier, "*.gz")).Concat(Directory.EnumerateFiles(Dossier, "*.tmp")))
             {
                 if (DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromDays(60))
                 {

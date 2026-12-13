@@ -690,7 +690,11 @@ public class WolfFlixController : ControllerBase
         var disque = cle.StartsWith("tmdb|", StringComparison.Ordinal) && duree >= TimeSpan.FromDays(1);
         if (disque && _fiches.LireMemo("web|" + cle, duree) is { } garde)
         {
-            CacheWeb[cle] = (DateTime.UtcNow, garde);
+            if (garde.Length < 1_000_000 && CacheWeb.Count <= 400)
+            {
+                CacheWeb[cle] = (DateTime.UtcNow, garde);
+            }
+
             return garde;
         }
 
@@ -703,12 +707,16 @@ public class WolfFlixController : ControllerBase
         }
 
         var corps = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
-        if (CacheWeb.Count > 3000)
+        // Mémoire : 400 réponses au plus, et pas les très grosses (elles restent sur le disque)
+        if (CacheWeb.Count > 400)
         {
             CacheWeb.Clear();
         }
 
-        CacheWeb[cle] = (DateTime.UtcNow, corps);
+        if (corps.Length < 1_000_000)
+        {
+            CacheWeb[cle] = (DateTime.UtcNow, corps);
+        }
         if (disque)
         {
             _fiches.EcrireMemo("web|" + cle, corps, 4_000_000);
