@@ -938,6 +938,10 @@ public class WolfFlixController : ControllerBase
         return Ok(new { titres = _fiches.Possede(demande.Titres, Moi) });
     }
 
+    /// <summary>Statistiques des séries : moyenne des notes des épisodes et séries sans fichier (calcul serveur, 30 min).</summary>
+    [HttpGet("Series/Stats")]
+    public ActionResult StatsSeries() => Ok(_fiches.StatsSeries());
+
     /// <summary>Personne Jellyfin par identifiant TMDB (ou par nom).</summary>
     [HttpGet("Personne")]
     public ActionResult Personne([FromQuery] string? tmdb, [FromQuery] string? nom)

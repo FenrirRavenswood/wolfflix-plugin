@@ -165,6 +165,54 @@ public sealed class Fiches
         }
     }
 
+    /* ---------- Statistiques des séries (classement des notes, séries sans fichier) ---------- */
+
+    private (DateTime Quand, object Valeur)? _statsSeries;
+
+    /// <summary>
+    /// Moyenne des notes des épisodes (saisons 1 et plus, au moins 3 épisodes notés) de chaque série, et séries sans
+    /// aucun épisode réel. Calculé ici en une fois (30 min) : le navigateur n'a plus à télécharger tous les épisodes.
+    /// </summary>
+    public object StatsSeries()
+    {
+        var deja = _statsSeries;
+        if (deja.HasValue && DateTime.UtcNow - deja.Value.Quand < TimeSpan.FromMinutes(30))
+        {
+            return deja.Value.Valeur;
+        }
+
+        var parSerie = new Dictionary<Guid, (double Somme, int Notes, int Total)>();
+        foreach (var i in _bibliotheque.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Episode }, Recursive = true, IsVirtualItem = false }))
+        {
+            if (i is not MediaBrowser.Controller.Entities.TV.Episode e || e.SeriesId == Guid.Empty)
+            {
+                continue;
+            }
+
+            parSerie.TryGetValue(e.SeriesId, out var x);
+            x.Total++;
+            if (e.CommunityRating > 0 && e.ParentIndexNumber > 0)
+            {
+                x.Somme += e.CommunityRating.Value;
+                x.Notes++;
+            }
+
+            parSerie[e.SeriesId] = x;
+        }
+
+        var moy = new Dictionary<string, double[]>();
+        foreach (var kv in parSerie.Where(kv => kv.Value.Notes >= 3))
+        {
+            moy[kv.Key.ToString("N")] = new[] { Math.Round(kv.Value.Somme / kv.Value.Notes, 3), kv.Value.Notes };
+        }
+
+        var vides = _bibliotheque.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Series }, Recursive = true })
+            .Where(s => !parSerie.ContainsKey(s.Id)).Select(s => s.Id.ToString("N")).ToList();
+        var valeur = new { t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), moy, vides };
+        _statsSeries = (DateTime.UtcNow, valeur);
+        return valeur;
+    }
+
     /* ---------- Titres possédés ---------- */
 
     private static string Norm(string? s) => WikiDoublage.Norm(s ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal);

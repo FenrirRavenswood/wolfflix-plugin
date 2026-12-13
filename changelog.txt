@@ -1,3 +1,4 @@
+0.20.0 : statistiques des séries calculées par le serveur (classement des notes, séries sans fichier) : les appareils ne téléchargent plus tous les épisodes.
 0.19.0 : mémos et fiches TMDB compressés sur le disque (5 à 10 fois moins de place) ; mémoire limitée pour le relais TMDB (400 réponses, pas les très grosses).
 0.18.1 : préparation des fiches — attente puis nouvel essai quand Wikipédia, Wikidata ou TMDB sont surchargés.
 0.18.0 : tâche « Préparer les fiches » (films, séries, acteurs prêts à l’avance, nouveautés préparées 15 min après leur ajout) ; fiches TMDB gardées sur le disque.
