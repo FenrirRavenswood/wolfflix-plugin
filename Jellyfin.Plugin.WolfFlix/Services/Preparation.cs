@@ -202,17 +202,29 @@ public sealed partial class Preparation : IHostedService, IDisposable
         {
             using var client = _http.CreateClient();
             client.Timeout = TimeSpan.FromSeconds(30);
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.TryAddWithoutValidation("User-Agent", Agent);
-            req.Headers.TryAddWithoutValidation("Accept", "application/json");
-            using var r = await client.SendAsync(req, annulation).ConfigureAwait(false);
-            if (!r.IsSuccessStatusCode)
+            for (var essai = 0; ; essai++)
             {
-                return null;
-            }
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("User-Agent", Agent);
+                req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                using var r = await client.SendAsync(req, annulation).ConfigureAwait(false);
+                var code = (int)r.StatusCode;
+                if ((code == 429 || code >= 500) && essai < 3)
+                {
+                    // Trop de demandes ou service occupé : on attend puis on réessaie (sinon la fiche serait gardée incomplète)
+                    var attente = r.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(5 * (essai + 1) * (essai + 1));
+                    await Task.Delay(attente > TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(60) : attente, annulation).ConfigureAwait(false);
+                    continue;
+                }
 
-            var t = await r.Content.ReadAsStringAsync(annulation).ConfigureAwait(false);
-            return JsonNode.Parse(t);
+                if (!r.IsSuccessStatusCode)
+                {
+                    return null;
+                }
+
+                var t = await r.Content.ReadAsStringAsync(annulation).ConfigureAwait(false);
+                return JsonNode.Parse(t);
+            }
         }
         catch (OperationCanceledException) when (annulation.IsCancellationRequested)
         {
