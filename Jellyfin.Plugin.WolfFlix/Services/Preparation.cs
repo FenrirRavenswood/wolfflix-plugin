@@ -413,6 +413,15 @@ public sealed partial class Preparation : IHostedService, IDisposable
     [GeneratedRegex("plot|synopsis|cast|reception|critical|references|external links|see also|notes|accolades|episodes|characters|release|marketing")]
     private static partial Regex EnNon();
 
+    [GeneratedRegex("casting|choix des|attribution des roles|distribution|selection|recrutement|interpretation|interpretes|acteurs|comediens|preparation|tournage|production|anecdot|autour du film|autour de la serie|genese|developpement")]
+    private static partial Regex ActeursFr();
+
+    [GeneratedRegex("casting|cast|performance|role|filming|production|development|pre production|background|trivia")]
+    private static partial Regex ActeursEn();
+
+    [GeneratedRegex("synopsis|resume|intrigue|liens externes|voir aussi|notes|references|bibliographie")]
+    private static partial Regex ActeursNon();
+
     [GeneratedRegex("distribution|acteurs|interpretes|voix|doublage|personnages|casting")]
     private static partial Regex Distrib();
 
@@ -468,19 +477,27 @@ public sealed partial class Preparation : IHostedService, IDisposable
 
     private async Task<(JsonArray Anecdotes, JsonObject Voix)> LireWiki(string langue, string titre, CancellationToken annulation)
     {
+        var (a, v, _) = await LireWikiComplet(langue, titre, annulation).ConfigureAwait(false);
+        return (a, v);
+    }
+
+    /// <summary>Comme lireWiki du thème : anecdotes, voix de la distribution et paragraphes sourcés sur les acteurs.</summary>
+    private async Task<(JsonArray Anecdotes, JsonObject Voix, List<JsonObject> Casting)> LireWikiComplet(string langue, string titre, CancellationToken annulation)
+    {
         var anecdotes = new JsonArray();
         var voix = new JsonObject();
+        var casting = new List<JsonObject>();
         var racine = await PageWiki(langue, titre, annulation).ConfigureAwait(false);
         if (racine == null)
         {
-            return (anecdotes, voix);
+            return (anecdotes, voix, casting);
         }
 
         racine.Retirer(AOter);
         var fr = langue == "fr";
         var titres = new string?[8];
         string section = string.Empty;
-        bool garde = false, distrib = false;
+        bool garde = false, distrib = false, parActeurs = false;
         var ordre = new JsonArray();
         foreach (var n in racine.Elements.ToList())
         {
@@ -498,7 +515,31 @@ public sealed partial class Preparation : IHostedService, IDisposable
                 var chaine = string.Join(" / ", titres.Where(t => !string.IsNullOrEmpty(t)).Select(Norm));
                 garde = (fr ? FrOk() : EnOk()).IsMatch(chaine) && !(fr ? FrNon() : EnNon()).IsMatch(Norm(section)) && !(fr ? FrNon() : EnNon()).IsMatch(Norm(titres[2] ?? string.Empty));
                 distrib = fr && Distrib().IsMatch(chaine) && !DistribNon().IsMatch(chaine);
+                parActeurs = (fr ? ActeursFr() : ActeursEn()).IsMatch(chaine) && !ActeursNon().IsMatch(Norm(section));
                 continue;
+            }
+
+            // Paragraphes sourcés des sections sur les acteurs (pas les lignes de la liste des rôles)
+            if (parActeurs && casting.Count < 60)
+            {
+                var lotA = n.Est("p") ? new List<Noeud> { n } : n.Est("ul", "ol") ? n.Elements.Where(e => e.Est("li")).ToList() : new List<Noeud>();
+                foreach (var m in lotA)
+                {
+                    if (!AReference(m))
+                    {
+                        continue;
+                    }
+
+                    var c = m.Copie();
+                    c.Retirer("sup", ".reference", ".citation");
+                    var t = Propre(Renvois().Replace(c.TexteComplet(), string.Empty));
+                    if (t.Length < (m.Nom == "li" ? 90 : 60))
+                    {
+                        continue;
+                    }
+
+                    casting.Add(Anec(t, section, EstSpoil(t, section), fr ? "Wikipédia" : "Wikipédia (anglais), traduit"));
+                }
             }
 
             if (distrib && n.Est("ul", "ol"))
@@ -584,7 +625,97 @@ public sealed partial class Preparation : IHostedService, IDisposable
         }
 
         voix["_ordre"] = ordre;
-        return (anecdotes, voix);
+        return (anecdotes, voix, casting);
+    }
+
+    /* ---------- Les acteurs dans ce film (ac1), comme acteursDuFilm du thème ---------- */
+
+    private sealed record NomCherche(string Cle, List<string> Formes);
+
+    private static List<NomCherche> NomsCherches(IEnumerable<string> noms)
+    {
+        var liste = noms.Take(40).ToList();
+        var derniers = new Dictionary<string, int>();
+        foreach (var n in liste)
+        {
+            var t = Norm(n).Split(' ');
+            derniers[t[^1]] = derniers.GetValueOrDefault(t[^1]) + 1;
+        }
+
+        return liste.Select(n =>
+        {
+            var c = Norm(n);
+            var t = c.Split(' ');
+            var formes = new List<string> { c };
+            if (t.Length > 1 && t[^1].Length >= 5 && derniers[t[^1]] == 1)
+            {
+                formes.Add(t[^1]);
+            }
+
+            return new NomCherche(c, formes);
+        }).Where(x => x.Cle.Length >= 4).ToList();
+    }
+
+    private static List<NomCherche> Cites(string texte, List<NomCherche> noms)
+    {
+        var t = " " + Norm(texte) + " ";
+        return noms.Where(x => x.Formes.Any(f => t.Contains(" " + f + " ", StringComparison.Ordinal))).ToList();
+    }
+
+    private async Task<JsonObject> ActeursDuFilm(IEnumerable<string> nomsCast, IEnumerable<JsonNode> francais, IEnumerable<JsonObject> anglais, CancellationToken annulation)
+    {
+        var noms = NomsCherches(nomsCast);
+        var res = new Dictionary<string, List<JsonObject>>();
+        void Ajouter(JsonNode x, List<NomCherche> qui)
+        {
+            if (qui.Count == 0 || qui.Count >= 4)
+            {
+                return;   // un texte qui cite 4 acteurs ou plus est une simple liste de la distribution
+            }
+
+            var texte = S(x["texte"]) ?? string.Empty;
+            foreach (var q in qui)
+            {
+                if (!res.TryGetValue(q.Cle, out var l))
+                {
+                    res[q.Cle] = l = new List<JsonObject>();
+                }
+
+                if (l.Count < 5 && !l.Any(y => CleTexte(S(y["texte"]) ?? string.Empty) == CleTexte(texte)))
+                {
+                    l.Add(new JsonObject { ["texte"] = texte, ["section"] = S(x["section"]), ["source"] = S(x["source"]), ["spoil"] = x["spoil"]?.GetValue<bool>() ?? false });
+                }
+            }
+        }
+
+        foreach (var x in francais)
+        {
+            Ajouter(x, Cites(S(x["texte"]) ?? string.Empty, noms));
+        }
+
+        var choix = anglais.Where(x => Cites(S(x["texte"]) ?? string.Empty, noms) is { Count: > 0 and < 4 }).Take(24).ToList();
+        if (choix.Count > 0)
+        {
+            var tr = await Traduire(choix.Select(x => S(x["texte"]) ?? string.Empty).ToList(), annulation).ConfigureAwait(false);
+            for (var i = 0; i < choix.Count; i++)
+            {
+                if (tr[i] == null)
+                {
+                    continue;
+                }
+
+                var spoil = (choix[i]["spoil"]?.GetValue<bool>() ?? false) || EstSpoil(tr[i]!, string.Empty);
+                Ajouter(Anec(tr[i]!, "Casting", spoil, S(choix[i]["source"]) ?? "Wikipédia (anglais), traduit"), Cites(S(choix[i]["texte"]) ?? string.Empty, noms));
+            }
+        }
+
+        var o = new JsonObject();
+        foreach (var kv in res)
+        {
+            o[kv.Key] = new JsonArray(kv.Value.Select(v => (JsonNode)v).ToArray());
+        }
+
+        return o;
     }
 
     /* ---------- AlloCiné ---------- */
@@ -1059,7 +1190,7 @@ public sealed partial class Preparation : IHostedService, IDisposable
     {
         var type = item is Series ? "tv" : "movie";
         var id = item.Id.ToString("N");
-        var cles = new[] { "f6:", "vf4:", "vf5:", "ph1:", "ro1:" }.Select(c => c + id).ToList();
+        var cles = new[] { "f6:", "vf4:", "vf5:", "ph1:", "ro1:", "ac1:" }.Select(c => c + id).ToList();
         var dejaPret = !forcer && cles.All(Pret);
 
         // TMDB (gardé aussi pour le thème : la fiche n'attend plus TMDB)
@@ -1108,11 +1239,13 @@ public sealed partial class Preparation : IHostedService, IDisposable
         var wd = await InfosWikidata(qid, annulation).ConfigureAwait(false);
         var frT = S(wd?["fr"]);
         var enT = S(wd?["en"]);
-        var wikiFrT = frT != null ? LireWiki("fr", frT, annulation) : Task.FromResult((new JsonArray(), new JsonObject()));
+        var wikiFrT = frT != null ? LireWikiComplet("fr", frT, annulation) : Task.FromResult((new JsonArray(), new JsonObject(), new List<JsonObject>()));
+        // Wikipédia anglais lu une seule fois (anecdotes de secours ET paragraphes sur les acteurs)
+        var wikiEnT = enT != null ? LireWikiComplet("en", enT, annulation) : Task.FromResult((new JsonArray(), new JsonObject(), new List<JsonObject>()));
         var alloT = AnecdotesAllocine(S(wd?["allocine"]), type == "tv", annulation);
         var castT = CastWikidata(qid, annulation);
         await Task.WhenAll(wikiFrT, alloT, castT).ConfigureAwait(false);
-        var (anecWiki, voixWiki) = await wikiFrT.ConfigureAwait(false);
+        var (anecWiki, voixWiki, castingFr) = await wikiFrT.ConfigureAwait(false);
         var allo = await alloT.ConfigureAwait(false);
         var casting = await castT.ConfigureAwait(false);
 
@@ -1120,7 +1253,7 @@ public sealed partial class Preparation : IHostedService, IDisposable
         if (liste.Count < 6 && enT != null)
         {
             // Peu d'anecdotes en français : celles de Wikipédia en anglais, traduites
-            var (en, _) = await LireWiki("en", enT, annulation).ConfigureAwait(false);
+            var (en, _, _) = await wikiEnT.ConfigureAwait(false);
             var choix = en.Take(Math.Max(0, 16 - liste.Count)).Select(x => x!).ToList();
             var tr = await Traduire(choix.Select(x => S(x["texte"]) ?? string.Empty).Concat(choix.Select(x => S(x["section"]) ?? string.Empty)).ToList(), annulation).ConfigureAwait(false);
             for (var i = 0; i < choix.Count; i++)
@@ -1146,6 +1279,14 @@ public sealed partial class Preparation : IHostedService, IDisposable
             ["casting"] = casting,
             ["anecdotes"] = anecdotes
         });
+
+        // Les acteurs dans ce film (ac1) : textes sourcés qui nomment un acteur de la distribution
+        var (_, _, castingEn) = await wikiEnT.ConfigureAwait(false);
+        Garder("ac1:" + id, await ActeursDuFilm(
+            acteurs.Select(a => a.Nom),
+            allo.Concat(anecdotes).Concat(castingFr).Where(x => x != null).Select(x => x!),
+            castingEn,
+            annulation).ConfigureAwait(false));
 
         // Voix françaises habituelles vérifiées (vf4) : acteurs dont la page du film ne donne pas déjà la voix
         bool VfConnue(Acteur a) => voixWiki[Norm(a.Nom)] is JsonObject v && !string.IsNullOrEmpty(S(v["vf"]));

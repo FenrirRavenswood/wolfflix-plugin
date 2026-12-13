@@ -1,3 +1,4 @@
+0.21.0 : « Les acteurs dans ce film » préparé à l’avance (ac1) : paragraphes sourcés de Wikipédia (français et anglais traduit) et secrets AlloCiné qui nomment un acteur ; Wikipédia anglais lu une seule fois.
 0.20.0 : statistiques des séries calculées par le serveur (classement des notes, séries sans fichier) : les appareils ne téléchargent plus tous les épisodes.
 0.19.0 : mémos et fiches TMDB compressés sur le disque (5 à 10 fois moins de place) ; mémoire limitée pour le relais TMDB (400 réponses, pas les très grosses).
 0.18.1 : préparation des fiches — attente puis nouvel essai quand Wikipédia, Wikidata ou TMDB sont surchargés.
