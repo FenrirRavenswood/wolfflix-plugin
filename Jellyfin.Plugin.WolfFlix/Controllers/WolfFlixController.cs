@@ -686,6 +686,14 @@ public class WolfFlixController : ControllerBase
             return c.Corps;
         }
 
+        // Fiches TMDB : gardées aussi sur le disque (et préparées à l'avance par la tâche « Préparer les fiches »)
+        var disque = cle.StartsWith("tmdb|", StringComparison.Ordinal) && duree >= TimeSpan.FromDays(1);
+        if (disque && _fiches.LireMemo("web|" + cle, duree) is { } garde)
+        {
+            CacheWeb[cle] = (DateTime.UtcNow, garde);
+            return garde;
+        }
+
         using var client = _http.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(10);
         using var r = await client.GetAsync(url).ConfigureAwait(false);
@@ -701,6 +709,11 @@ public class WolfFlixController : ControllerBase
         }
 
         CacheWeb[cle] = (DateTime.UtcNow, corps);
+        if (disque)
+        {
+            _fiches.EcrireMemo("web|" + cle, corps, 4_000_000);
+        }
+
         return corps;
     }
 
@@ -771,9 +784,9 @@ public class WolfFlixController : ControllerBase
             q += "&include_image_language=" + languesImages;
         }
 
-        // Fiches (distribution, images, personnes) : gardées 3 jours ; vidéos : 12 h
-        var duree = chemin.EndsWith("videos", StringComparison.Ordinal) ? TimeSpan.FromHours(12) : TimeSpan.FromDays(3);
-        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, "tmdb|" + chemin + "|" + language + "|" + langues + "|" + source + "|" + ajouts + "|" + languesImages + "|" + query + "|" + year, duree).ConfigureAwait(false);
+        // Fiches (distribution, images, personnes) : gardées 7 jours (aussi sur le disque) ; recherches 3 jours ; vidéos 12 h
+        var duree = chemin.EndsWith("videos", StringComparison.Ordinal) ? TimeSpan.FromHours(12) : chemin.StartsWith("search/", StringComparison.Ordinal) ? TimeSpan.FromDays(3) : TimeSpan.FromDays(7);
+        var corps = await LireWeb("https://api.themoviedb.org/3/" + chemin + "?" + q, Preparation.CleTmdb(chemin, language, langues, source, ajouts, languesImages, query, year), duree).ConfigureAwait(false);
         return corps == null ? StatusCode(502) : Content(corps, "application/json");
     }
 

@@ -88,9 +88,11 @@ public sealed class Fiches
         }
     }
 
-    public bool EcrireMemo(string cle, string json)
+    public bool EcrireMemo(string cle, string json) => EcrireMemo(cle, json, TailleMax);
+
+    public bool EcrireMemo(string cle, string json, long tailleMax)
     {
-        if (json.Length > TailleMax)
+        if (json.Length > tailleMax)
         {
             return false;
         }
