@@ -19,11 +19,14 @@ public sealed partial class WikiDoublage
     private readonly IHttpClientFactory _http;
     private readonly ILogger<WikiDoublage> _log;
     private readonly ConcurrentDictionary<string, (DateTime Quand, string? Comedien)> _cache = new();
-    private readonly SemaphoreSlim _verrou = new(3, 3);
+    private readonly SemaphoreSlim _verrou = new(6, 6);
 
-    public WikiDoublage(IHttpClientFactory http, ILogger<WikiDoublage> log)
+    private readonly Fiches _fiches;
+
+    public WikiDoublage(IHttpClientFactory http, Fiches fiches, ILogger<WikiDoublage> log)
     {
         _http = http;
+        _fiches = fiches;
         _log = log;
     }
 
@@ -56,7 +59,7 @@ public sealed partial class WikiDoublage
         try
         {
             using var client = _http.CreateClient();
-            client.Timeout = TimeSpan.FromSeconds(12);
+            client.Timeout = TimeSpan.FromSeconds(8);
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", "WolfFlix-Jellyfin/0.15 (extension Jellyfin personnelle)");
             using var r = await client.SendAsync(req, annulation).ConfigureAwait(false);
@@ -82,6 +85,22 @@ public sealed partial class WikiDoublage
             return c.Comedien;
         }
 
+        // Gardé aussi sur le disque : une voix trouvée (ou pas) ne se recherche plus après un redémarrage
+        var disque = _fiches.LireMemo("wikidoublage|" + cle, TimeSpan.FromDays(30));
+        if (disque != null)
+        {
+            try
+            {
+                var v = JsonSerializer.Deserialize<string?>(disque);
+                _cache[cle] = (DateTime.UtcNow, v);
+                return v;
+            }
+            catch (JsonException)
+            {
+                // on refait la recherche
+            }
+        }
+
         string? trouve = null;
         var vues = new HashSet<string>();
         foreach (var titre in titres.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(3))
@@ -95,7 +114,7 @@ public sealed partial class WikiDoublage
                 continue;
             }
 
-            foreach (var r in res.EnumerateArray())
+            foreach (var r in res.EnumerateArray().Take(4))
             {
                 var page = r.GetProperty("title").GetString() ?? string.Empty;
                 if (page.Length == 0 || !vues.Add(page) || page.Contains(':', StringComparison.Ordinal))
@@ -128,6 +147,7 @@ public sealed partial class WikiDoublage
         }
 
         _cache[cle] = (DateTime.UtcNow, trouve);
+        _fiches.EcrireMemo("wikidoublage|" + cle, JsonSerializer.Serialize(trouve));
         return trouve;
     }
 

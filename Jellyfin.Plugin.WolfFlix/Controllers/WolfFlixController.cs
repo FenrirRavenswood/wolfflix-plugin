@@ -35,14 +35,16 @@ public class WolfFlixController : ControllerBase
     private readonly Traduction _traduction;
     private readonly Allocine _allocine;
     private readonly WikiDoublage _wikiDoublage;
+    private readonly Fiches _fiches;
     private readonly Generiques _generiques;
     private static readonly ConcurrentDictionary<string, (DateTime Quand, string Corps)> CacheWeb = new();
     private static readonly Regex CheminTmdb = new(@"^((movie|tv)/\d+/videos|tv/\d+/season/\d+/videos|find/(tt\d+|nm\d+|\d+)|(movie|tv)/\d+|(movie|tv)/\d+/(credits|aggregate_credits|images|keywords|external_ids|release_dates|content_ratings)|person/\d+|person/\d+/(combined_credits|images|external_ids)|search/(person|movie|tv))$", RegexOptions.Compiled);
 
     private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques, WikiDoublage wikiDoublage)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques, WikiDoublage wikiDoublage, Fiches fiches)
     {
+        _fiches = fiches;
         _wikiDoublage = wikiDoublage;
         _traduction = traduction;
         _allocine = allocine;
@@ -826,6 +828,106 @@ public class WolfFlixController : ControllerBase
 
         var c = await _wikiDoublage.Trouver(acteur.Trim(), titres.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), annee, annulation).ConfigureAwait(false);
         return Ok(new { comedien = c, source = "Wiki Doublage francophone" });
+    }
+
+    /// <summary>Corps de « VoixLot ».</summary>
+    public sealed class DemandeVoix
+    {
+        public List<string> Acteurs { get; set; } = new();
+
+        public List<string> Titres { get; set; } = new();
+
+        public int? Annee { get; set; }
+    }
+
+    /// <summary>Voix françaises de plusieurs acteurs d'un même film, en parallèle (25 s au plus).</summary>
+    [HttpPost("VoixLot")]
+    public async Task<ActionResult> VoixLot([FromBody] DemandeVoix demande, CancellationToken annulation)
+    {
+        if (demande?.Acteurs == null || demande.Acteurs.Count == 0 || demande.Acteurs.Count > 20 || demande.Titres == null || demande.Titres.Count == 0 || demande.Titres.Count > 4)
+        {
+            return BadRequest();
+        }
+
+        using var limite = CancellationTokenSource.CreateLinkedTokenSource(annulation);
+        limite.CancelAfter(TimeSpan.FromSeconds(25));
+        var res = new ConcurrentDictionary<string, string>();
+        try
+        {
+            await Parallel.ForEachAsync(demande.Acteurs.Where(a => !string.IsNullOrWhiteSpace(a) && a.Length <= 100).Distinct(), new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = limite.Token }, async (a, jeton) =>
+            {
+                var c = await _wikiDoublage.Trouver(a.Trim(), demande.Titres.Where(t => !string.IsNullOrWhiteSpace(t) && t.Length <= 150).ToList(), demande.Annee, jeton).ConfigureAwait(false);
+                if (c != null)
+                {
+                    res[a] = c;
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!annulation.IsCancellationRequested)
+        {
+            // temps écoulé : on rend ce qui est trouvé (le reste sera prêt la prochaine fois)
+        }
+
+        return Ok(new { voix = res });
+    }
+
+    /// <summary>Mémo du thème (fiche déjà rassemblée), gardé 30 jours sur le serveur.</summary>
+    [HttpGet("Memo")]
+    public ActionResult LireMemo([FromQuery] string cle)
+    {
+        if (string.IsNullOrEmpty(cle) || cle.Length > 200)
+        {
+            return BadRequest();
+        }
+
+        var j = _fiches.LireMemo("theme|" + cle, TimeSpan.FromDays(30));
+        return j == null ? NotFound() : Content(j, "application/json");
+    }
+
+    /// <summary>Enregistre un mémo du thème (JSON, 600 Ko au plus).</summary>
+    [HttpPost("Memo")]
+    [Consumes("application/json")]
+    public async Task<ActionResult> EcrireMemo([FromQuery] string cle)
+    {
+        if (string.IsNullOrEmpty(cle) || cle.Length > 200)
+        {
+            return BadRequest();
+        }
+
+        using var lecteur = new StreamReader(Request.Body);
+        var corps = await lecteur.ReadToEndAsync().ConfigureAwait(false);
+        return _fiches.EcrireMemo("theme|" + cle, corps) ? Ok() : BadRequest();
+    }
+
+    /// <summary>Corps de « Possede ».</summary>
+    public sealed class DemandePossede
+    {
+        public List<TitreCherche> Titres { get; set; } = new();
+    }
+
+    /// <summary>Titres d'une filmographie présents sur le serveur (identifiants TMDB / IMDb, sinon titre + année).</summary>
+    [HttpPost("Possede")]
+    public ActionResult Possede([FromBody] DemandePossede demande)
+    {
+        if (demande?.Titres == null || demande.Titres.Count > 1500)
+        {
+            return BadRequest();
+        }
+
+        return Ok(new { titres = _fiches.Possede(demande.Titres, Moi) });
+    }
+
+    /// <summary>Personne Jellyfin par identifiant TMDB (ou par nom).</summary>
+    [HttpGet("Personne")]
+    public ActionResult Personne([FromQuery] string? tmdb, [FromQuery] string? nom)
+    {
+        if ((tmdb != null && !System.Text.RegularExpressions.Regex.IsMatch(tmdb, @"^\d{1,10}$")) || (nom != null && nom.Length > 120))
+        {
+            return BadRequest();
+        }
+
+        var p = _fiches.Personne(tmdb, nom);
+        return p == null ? NotFound() : Ok(new { id = p.Id.ToString("N"), nom = p.Name });
     }
 
     /// <summary>Corps de « Traduire » : textes à mettre en français.</summary>
