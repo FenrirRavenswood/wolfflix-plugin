@@ -46,6 +46,16 @@
                         <div class="fieldDescription checkboxFieldDescription">Sans ça, Jellyfin prend un dossier qui contient un seul livre pour ce livre : ses sous-dossiers (cycles, hors-séries) disparaissent et le livre prend l'affiche de la saga. Relance une analyse de la bibliothèque Livres après avoir changé ce réglage.</div>
                     </div>
 
+                    <h3>Fiches : sources supplémentaires</h3>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label><input is="emby-checkbox" type="checkbox" id="ImdbAnecdotes" /><span>Anecdotes et répliques cultes d'IMDb</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">Anecdotes du film, répliques cultes et anecdotes des fiches des acteurs qui parlent du film, en anglais, traduites. IMDb ne permet pas officiellement cette lecture automatique : si IMDb la bloque, ces informations manquent simplement. Décoche pour ne plus rien demander à IMDb.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label><input is="emby-checkbox" type="checkbox" id="ArticlesWeb" /><span>Anecdotes d'articles de cinéma</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">Screen Rant, Mental Floss, Vulture, Cracked (traduits), Première et SensCritique, trouvés par un moteur de recherche gratuit. Un passage n'est gardé que si l'article porte sur ce film, ou si son intertitre nomme le film.</div>
+                    </div>
+
                     <h3>Notes IMDb</h3>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="VotesMinSeries">Votes minimum pour classer une série</label>
@@ -118,6 +128,8 @@
                         page.querySelector('#OmdbCle').value = c.OmdbCle || '';
                         page.querySelector('#GardienCollections').checked = c.GardienCollections !== false;
                         page.querySelector('#DossiersDeLivres').checked = c.DossiersDeLivres !== false;
+                        page.querySelector('#ImdbAnecdotes').checked = c.ImdbAnecdotes !== false;
+                        page.querySelector('#ArticlesWeb').checked = c.ArticlesWeb !== false;
                         page.querySelector('#VotesMinSeries').value = c.VotesMinSeries;
                         page.querySelector('#VotesMinFilms').value = c.VotesMinFilms;
                         Dashboard.hideLoadingMsg();
@@ -135,6 +147,8 @@
                         c.OmdbCle = page.querySelector('#OmdbCle').value.trim();
                         c.GardienCollections = page.querySelector('#GardienCollections').checked;
                         c.DossiersDeLivres = page.querySelector('#DossiersDeLivres').checked;
+                        c.ImdbAnecdotes = page.querySelector('#ImdbAnecdotes').checked;
+                        c.ArticlesWeb = page.querySelector('#ArticlesWeb').checked;
                         c.VotesMinSeries = parseInt(page.querySelector('#VotesMinSeries').value, 10) || 5000;
                         c.VotesMinFilms = parseInt(page.querySelector('#VotesMinFilms').value, 10) || 25000;
                         ApiClient.updatePluginConfiguration(ID, c).then(function (r) {

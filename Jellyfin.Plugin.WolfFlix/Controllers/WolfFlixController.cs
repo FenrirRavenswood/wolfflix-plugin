@@ -19,6 +19,7 @@ namespace Jellyfin.Plugin.WolfFlix.Controllers;
 public class WolfFlixController : ControllerBase
 {
     private readonly NotesImdb _notes;
+    private readonly Preparation _preparation;
     private readonly ILibraryManager _bibliotheque;
     private readonly AnalyseSousTitres _sousTitres;
     private readonly Avis _avis;
@@ -42,8 +43,9 @@ public class WolfFlixController : ControllerBase
 
     private static readonly Regex ParamTmdb = new(@"^[a-z_,\-]{1,120}$", RegexOptions.Compiled);
 
-    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques, WikiDoublage wikiDoublage, Fiches fiches)
+    public WolfFlixController(NotesImdb notes, ILibraryManager bibliotheque, AnalyseSousTitres sousTitres, Avis avis, IUserManager utilisateurs, AVenir aVenir, Suivi suivi, Suggestions suggestions, Sante sante, Journal journal, GardienCollections gardien, IHttpClientFactory http, PistesAudio audio, ModificationFichiers modif, Traduction traduction, Allocine allocine, Generiques generiques, WikiDoublage wikiDoublage, Fiches fiches, Preparation preparation)
     {
+        _preparation = preparation;
         _fiches = fiches;
         _wikiDoublage = wikiDoublage;
         _traduction = traduction;
@@ -972,6 +974,24 @@ public class WolfFlixController : ControllerBase
 
         var r = await _traduction.Traduire(demande.Textes, annulation).ConfigureAwait(false);
         return Ok(new { textes = r });
+    }
+
+    /// <summary>
+    /// Sources supplémentaires d'une fiche (IMDb, articles, Cinecdote, AlloDoublage, Planète Jeunesse) : déjà
+    /// préparées par la tâche, sinon rassemblées maintenant (jusqu'à 4 minutes, gardées ensuite).
+    /// </summary>
+    [HttpGet("Extras/{id}")]
+    public async Task<ActionResult> Extras([FromRoute] Guid id, CancellationToken annulation)
+    {
+        var t = _preparation.ExtrasPourFiche(id);
+        var fini = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(90), annulation)).ConfigureAwait(false);
+        if (fini != t)
+        {
+            return StatusCode(202);
+        }
+
+        var d = await t.ConfigureAwait(false);
+        return d == null ? NotFound() : Content(d.ToJsonString(), "application/json");
     }
 
     /// <summary>Secrets de tournage AlloCiné (identifiant AlloCiné donné par Wikidata).</summary>

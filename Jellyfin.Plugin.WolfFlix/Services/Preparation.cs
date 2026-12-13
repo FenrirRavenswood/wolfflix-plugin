@@ -33,14 +33,17 @@ public sealed partial class Preparation : IHostedService, IDisposable
     private readonly Allocine _allocine;
     private readonly Traduction _traduction;
     private readonly WikiDoublage _wikiDoublage;
+    private readonly SourcesExternes _sources;
     private readonly ILogger<Preparation> _log;
+    private readonly ConcurrentDictionary<Guid, Task<JsonNode?>> _extrasEnCours = new();
     private readonly SemaphoreSlim _wiki = new(4, 4);
     private readonly SemaphoreSlim _un = new(1, 1);
     private readonly ConcurrentDictionary<Guid, DateTime> _nouveaux = new();
     private Timer? _minuterie;
 
-    public Preparation(ILibraryManager bibliotheque, IHttpClientFactory http, Fiches fiches, Allocine allocine, Traduction traduction, WikiDoublage wikiDoublage, ILogger<Preparation> log)
+    public Preparation(ILibraryManager bibliotheque, IHttpClientFactory http, Fiches fiches, Allocine allocine, Traduction traduction, WikiDoublage wikiDoublage, SourcesExternes sources, ILogger<Preparation> log)
     {
+        _sources = sources;
         _bibliotheque = bibliotheque;
         _http = http;
         _fiches = fiches;
@@ -130,6 +133,16 @@ public sealed partial class Preparation : IHostedService, IDisposable
                 .OrderByDescending(i => i.DateCreated).ToList();
             var personnes = new HashSet<string>();
             Preparees = 0;
+            try
+            {
+                // Catalogues AlloDoublage (une fois par mois) et Cinecdote (une fois par semaine)
+                await _sources.PreparerCatalogues(annulation).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogDebug(ex, "WolfFlix : catalogues de doublage non lus");
+            }
+
             for (var i = 0; i < items.Count; i++)
             {
                 annulation.ThrowIfCancellationRequested();
@@ -718,6 +731,254 @@ public sealed partial class Preparation : IHostedService, IDisposable
         return o;
     }
 
+    /* ---------- Sources supplémentaires (ex1) : IMDb, articles, Cinecdote, AlloDoublage, Planète Jeunesse ---------- */
+
+    private async Task<T> Sur<T>(Func<Task<T>> f, T vide, CancellationToken annulation)
+    {
+        try
+        {
+            return await f().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (annulation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "WolfFlix : source supplémentaire en échec");
+            return vide;
+        }
+    }
+
+    [GeneratedRegex(@"\s*\((voice|voix|uncredited|non crédité)[^)]*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex RoleNote();
+
+    /// <summary>
+    /// Sources supplémentaires d'une œuvre, gardées sous ex1: { anec, acteurs, vf }. Tout est en français :
+    /// les textes anglais (IMDb, Screen Rant…) sont traduits, et ceux qui ne le sont pas sont laissés de côté.
+    /// </summary>
+    private async Task<JsonObject> Extras(BaseItem item, string type, JsonNode? d, List<Acteur> acteurs, CancellationToken annulation)
+    {
+        var serie = type == "tv";
+        var original = S(d?["original_title"]) ?? S(d?["original_name"]) ?? item.OriginalTitle;
+        var titreFr = S(d?["title"]) ?? S(d?["name"]) ?? item.Name;
+        var titres = new[] { original, item.OriginalTitle, item.Name, titreFr }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).Distinct().ToList();
+        var dateSortie = S(d?["release_date"]) ?? S(d?["first_air_date"]) ?? string.Empty;
+        int? annee = item.ProductionYear ?? (dateSortie.Length >= 4 && int.TryParse(dateSortie[..4], out var an) ? an : null);
+        string? imdb = item.TryGetProviderId(MetadataProvider.Imdb, out var i0) && !string.IsNullOrEmpty(i0) ? i0 : S(d?["external_ids"]?["imdb_id"]);
+        var cfg = Plugin.Instance?.Configuration;
+        var avecImdb = cfg?.ImdbAnecdotes != false && !string.IsNullOrEmpty(imdb);
+        var avecArticles = cfg?.ArticlesWeb != false;
+        var genres = ((d?["genres"] as JsonArray) ?? new JsonArray()).Select(g => g?["id"]?.GetValue<int>() ?? 0).ToList();
+        var animation = genres.Contains(16) || genres.Contains(10762) || item.Genres.Any(g => Norm(g) is "animation" or "enfants" or "kids" or "familial" or "family");
+
+        var triviaT = avecImdb ? Sur(() => _sources.ImdbAnecdotes(imdb!, annulation), new List<TexteTrouve>(), annulation) : Task.FromResult(new List<TexteTrouve>());
+        var repT = avecImdb ? Sur(() => _sources.ImdbRepliques(imdb!, annulation), new List<Replique>(), annulation) : Task.FromResult(new List<Replique>());
+        var gensT = avecImdb ? Sur(() => _sources.ImdbActeurs(imdb!, titres, annulation), new Dictionary<string, List<TexteTrouve>>(), annulation) : Task.FromResult(new Dictionary<string, List<TexteTrouve>>());
+        var artT = avecArticles ? Sur(() => _sources.Articles(new[] { (original ?? titreFr)! }.Concat(titres).ToList(), titreFr, annee, serie, annulation), new List<TexteTrouve>(), annulation) : Task.FromResult(new List<TexteTrouve>());
+        var cinT = Sur(() => _sources.Cinecdote(titres, annee, serie, annulation), new List<TexteTrouve>(), annulation);
+        var alloT = Sur(() => _sources.AlloDoublage(titres, annee, serie, annulation), new Dictionary<string, string>(), annulation);
+        var pjT = animation ? Sur(() => _sources.PlaneteJeunesse(new[] { titreFr, item.Name, original }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!), annee, annulation), new Dictionary<string, string>(), annulation) : Task.FromResult(new Dictionary<string, string>());
+        await Task.WhenAll(triviaT, repT, gensT, artT, cinT, alloT, pjT).ConfigureAwait(false);
+        var trivia = await triviaT.ConfigureAwait(false);
+        var repliques = await repT.ConfigureAwait(false);
+        var gens = await gensT.ConfigureAwait(false);
+        var articles = await artT.ConfigureAwait(false);
+
+        // Textes anglais à traduire, en une fois (au plus ~70)
+        var en = new List<(string Cle, TexteTrouve T)>();
+        en.AddRange(trivia.Take(20).Select(t => ("t", t)));
+        en.AddRange(articles.Where(a => a.Anglais).Take(15).Select(t => ("a", t)));
+        var parActeur = gens.SelectMany(kv => kv.Value.Select(t => (Nom: kv.Key, T: t))).Take(15).ToList();
+        var reps = repliques.Take(8).ToList();
+        var aTraduire = en.Select(x => x.T.Texte).Concat(en.Where(x => x.Cle == "a").Select(x => x.T.Section))
+            .Concat(parActeur.Select(x => x.T.Texte)).Concat(reps.Select(r => r.Texte)).ToList();
+        var tr = aTraduire.Count > 0 ? await Traduire(aTraduire, annulation).ConfigureAwait(false) : new List<string?>();
+        string? Tr(int i) => i < tr.Count ? tr[i] : null;
+
+        var anec = new List<JsonObject>();
+        foreach (var c in await cinT.ConfigureAwait(false))
+        {
+            anec.Add(Anec(c.Texte, c.Section, EstSpoil(c.Texte, c.Section), c.Source));
+        }
+
+        foreach (var a in articles.Where(a => !a.Anglais))
+        {
+            anec.Add(Anec(a.Texte, a.Section, EstSpoil(a.Texte, a.Section), a.Source));
+        }
+
+        var iSection = en.Count;
+        for (var i = 0; i < en.Count; i++)
+        {
+            var x = en[i].T;
+            var section = "Le saviez-vous ?";
+            if (en[i].Cle == "a")
+            {
+                section = Tr(iSection) ?? "Coulisses";
+                iSection++;
+            }
+
+            var t = Tr(i);
+            if (t == null)
+            {
+                continue;   // pas de traduction : on ne montre pas l'anglais
+            }
+
+            anec.Add(Anec(t, section, x.Spoil || EstSpoil(t, section), x.Source));
+        }
+
+        var vus = new HashSet<string>();
+        var anecdotes = anec.Where(x => vus.Add(CleTexte(S(x["texte"]) ?? string.Empty))).Take(45).ToList();
+
+        // Ce qui concerne chaque acteur : textes qui le nomment, anecdotes de sa fiche IMDb sur ce film, répliques
+        var noms = acteurs.Select(a => a.Nom).ToList();
+        var parCle = (await ActeursDuFilm(noms, anecdotes, Array.Empty<JsonObject>(), annulation).ConfigureAwait(false))
+            .ToDictionary(kv => kv.Key, kv => ((kv.Value as JsonArray) ?? new JsonArray()).Select(v => v!.DeepClone().AsObject()).ToList());
+        var cleDe = NomsCherches(noms).GroupBy(n => n.Cle).ToDictionary(g => g.Key, g => g.Key);
+        void Ajouter(string nomImdb, JsonObject o)
+        {
+            var cle = Norm(nomImdb);
+            if (!cleDe.ContainsKey(cle))
+            {
+                return;
+            }
+
+            if (!parCle.TryGetValue(cle, out var l))
+            {
+                parCle[cle] = l = new List<JsonObject>();
+            }
+
+            if (l.Count < 7 && !l.Any(y => CleTexte(S(y["texte"]) ?? string.Empty) == CleTexte(S(o["texte"]) ?? string.Empty)))
+            {
+                l.Add(o);
+            }
+        }
+
+        var debut = en.Count + en.Count(x => x.Cle == "a");
+        for (var i = 0; i < parActeur.Count; i++)
+        {
+            var t = Tr(debut + i);
+            if (t != null)
+            {
+                Ajouter(parActeur[i].Nom, new JsonObject { ["texte"] = t, ["section"] = "Anecdote", ["source"] = "IMDb (anglais), traduit", ["spoil"] = parActeur[i].T.Spoil || EstSpoil(t, string.Empty) });
+            }
+        }
+
+        debut += parActeur.Count;
+        var parReplique = new Dictionary<string, int>();
+        for (var i = 0; i < reps.Count; i++)
+        {
+            var t = Tr(debut + i);
+            if (t == null)
+            {
+                continue;
+            }
+
+            foreach (var nom in reps[i].Acteurs.Take(2))
+            {
+                var k = Norm(nom);
+                if (parReplique.GetValueOrDefault(k) >= 2)
+                {
+                    continue;
+                }
+
+                parReplique[k] = parReplique.GetValueOrDefault(k) + 1;
+                Ajouter(nom, new JsonObject { ["texte"] = "« " + t.Replace("\n", " » « ", StringComparison.Ordinal) + " »", ["section"] = "Réplique culte", ["source"] = "IMDb (anglais), traduit", ["spoil"] = reps[i].Spoil });
+            }
+        }
+
+        var oActeurs = new JsonObject();
+        foreach (var kv in parCle.Where(kv => kv.Value.Count > 0))
+        {
+            oActeurs[kv.Key] = new JsonArray(kv.Value.Select(v => (JsonNode)v).ToArray());
+        }
+
+        // Voix françaises : AlloDoublage (acteur → comédien), Planète Jeunesse (personnage → comédien)
+        var vf = new JsonObject();
+        var allo = await alloT.ConfigureAwait(false);
+        foreach (var a in acteurs)
+        {
+            var k = Norm(a.Nom);
+            if (allo.TryGetValue(k, out var c) && vf[k] == null)
+            {
+                vf[k] = c;
+            }
+        }
+
+        var pj = await pjT.ConfigureAwait(false);
+        if (pj.Count > 0)
+        {
+            foreach (var a in acteurs.Take(40))
+            {
+                var k = Norm(a.Nom);
+                if (vf[k] != null)
+                {
+                    continue;
+                }
+
+                foreach (var r in a.Role.Split(" / ").Select(r => Norm(RoleNote().Replace(r, string.Empty))).Where(r => r.Length >= 2))
+                {
+                    var trouve = pj.FirstOrDefault(p => p.Key == r || (p.Key.Length >= 4 && (r.StartsWith(p.Key + " ", StringComparison.Ordinal) || p.Key.StartsWith(r + " ", StringComparison.Ordinal))));
+                    if (trouve.Value != null)
+                    {
+                        vf[k] = trouve.Value;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var res = new JsonObject
+        {
+            ["anec"] = new JsonArray(anecdotes.Select(x => (JsonNode)x).ToArray()),
+            ["acteurs"] = oActeurs,
+            ["vf"] = vf
+        };
+        Garder("ex1:" + item.Id.ToString("N"), res);
+        return res;
+    }
+
+    /// <summary>Pour une fiche ouverte avant le passage de la tâche : sources supplémentaires tout de suite.</summary>
+    public Task<JsonNode?> ExtrasPourFiche(Guid id)
+    {
+        var deja = _fiches.LireMemo("theme|ex1:" + id.ToString("N"), Frais);
+        if (deja != null)
+        {
+            try
+            {
+                return Task.FromResult(JsonNode.Parse(deja)?["d"]);
+            }
+            catch (JsonException)
+            {
+                // relu ci-dessous
+            }
+        }
+
+        var tache = _extrasEnCours.GetOrAdd(id, _ => Task.Run(async () =>
+        {
+            try
+            {
+                var item = _bibliotheque.GetItemById(id);
+                if (item is not (Movie or Series))
+                {
+                    return null;
+                }
+
+                // La demande du navigateur peut s'arrêter : le travail continue et sera gardé pour la prochaine fois
+                using var limite = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                var (type, d, acteurs) = await DonneesOeuvre(item, limite.Token).ConfigureAwait(false);
+                return (JsonNode?)await Extras(item, type, d, acteurs, limite.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "WolfFlix : sources supplémentaires impossibles pour {Id}", id);
+                return null;
+            }
+        }, CancellationToken.None));
+        _ = tache.ContinueWith(t => _extrasEnCours.TryRemove(new KeyValuePair<Guid, Task<JsonNode?>>(id, t)), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        return tache;
+    }
+
     /* ---------- AlloCiné ---------- */
 
     [GeneratedRegex("synopsis|regarder|news|acteurs et actrices|infos? techniques?|si vous aimez|casting complet|vod|dvd|blu.?ray|bande.?annonce|critique|spectateurs|presse|seances")]
@@ -1186,12 +1447,10 @@ public sealed partial class Preparation : IHostedService, IDisposable
     private sealed record Acteur(string Nom, string Tmdb, string Role, bool Photo);
 
     /// <summary>Prépare la fiche d'un film ou d'une série. Rend vrai si quelque chose a été (re)fait.</summary>
-    public async Task<bool> Oeuvre(BaseItem item, HashSet<string> personnes, bool forcer, CancellationToken annulation)
+    /// <summary>Données TMDB de l'œuvre (fiche + distribution), comme le thème les lit.</summary>
+    private async Task<(string Type, JsonNode? D, List<Acteur> Acteurs)> DonneesOeuvre(BaseItem item, CancellationToken annulation)
     {
         var type = item is Series ? "tv" : "movie";
-        var id = item.Id.ToString("N");
-        var cles = new[] { "f6:", "vf4:", "vf5:", "ph1:", "ro1:", "ac1:" }.Select(c => c + id).ToList();
-        var dejaPret = !forcer && cles.All(Pret);
 
         // TMDB (gardé aussi pour le thème : la fiche n'attend plus TMDB)
         string? tm = item.TryGetProviderId(MetadataProvider.Tmdb, out var t0) && Chiffres().IsMatch(t0 ?? string.Empty) ? t0 : null;
@@ -1224,6 +1483,16 @@ public sealed partial class Preparation : IHostedService, IDisposable
             acteurs.Add(new Acteur(nom, pid, role, S(c["profile_path"]) != null));
         }
 
+        return (type, d, acteurs);
+    }
+
+    public async Task<bool> Oeuvre(BaseItem item, HashSet<string> personnes, bool forcer, CancellationToken annulation)
+    {
+        var id = item.Id.ToString("N");
+        var cles = new[] { "f6:", "vf4:", "vf5:", "ph1:", "ro1:", "ac1:" }.Select(c => c + id).ToList();
+        var dejaPret = !forcer && cles.All(Pret);
+        var extrasPrets = !forcer && Pret("ex1:" + id);
+        var (type, d, acteurs) = await DonneesOeuvre(item, annulation).ConfigureAwait(false);
         foreach (var a in acteurs.Take(12))
         {
             personnes.Add(a.Tmdb);
@@ -1231,7 +1500,13 @@ public sealed partial class Preparation : IHostedService, IDisposable
 
         if (dejaPret)
         {
-            return false;
+            if (extrasPrets)
+            {
+                return false;
+            }
+
+            await Extras(item, type, d, acteurs, annulation).ConfigureAwait(false);
+            return true;
         }
 
         // Fiche rassemblée (f6), exactement comme le thème la garde
@@ -1341,6 +1616,11 @@ public sealed partial class Preparation : IHostedService, IDisposable
         }
 
         Garder("ro1:" + id, ro);
+        if (!extrasPrets)
+        {
+            await Extras(item, type, d, acteurs, annulation).ConfigureAwait(false);
+        }
+
         return true;
     }
 

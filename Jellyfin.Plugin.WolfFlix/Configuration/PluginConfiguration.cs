@@ -23,6 +23,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Bibliothèques de livres : un dossier avec un seul livre ET des sous-dossiers reste un dossier.</summary>
     public bool DossiersDeLivres { get; set; } = true;
 
+    /// <summary>Fiches : anecdotes, répliques cultes et anecdotes des acteurs d'IMDb (en anglais, traduites).</summary>
+    public bool ImdbAnecdotes { get; set; } = true;
+
+    /// <summary>Fiches : anecdotes d'articles (Screen Rant, Mental Floss, Vulture, Cracked, Première, SensCritique).</summary>
+    public bool ArticlesWeb { get; set; } = true;
+
     /// <summary>Votes IMDb minimum pour qu'une série entre dans le classement global.</summary>
     public int VotesMinSeries { get; set; } = 5000;
 
