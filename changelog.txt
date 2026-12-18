@@ -1,3 +1,4 @@
+0.23.0 : fiches plus légères sur téléphone — « Extras » répond vite (paramètre attente, la recherche continue seule), mémos lus et enregistrés en une seule demande (WolfFlix/Memos).
 0.22.0 : fiches — anecdotes et répliques cultes d'IMDb, anecdotes des acteurs sur le film, articles filtrés (Screen Rant, Mental Floss, Vulture, Cracked, Première, SensCritique), Cinecdote, voix françaises d'AlloDoublage et de Planète Jeunesse ; réglages pour couper IMDb ou les articles.
 0.21.0 : « Les acteurs dans ce film » préparé à l’avance (ac1) : paragraphes sourcés de Wikipédia (français et anglais traduit) et secrets AlloCiné qui nomment un acteur ; Wikipédia anglais lu une seule fois.
 0.20.0 : statistiques des séries calculées par le serveur (classement des notes, séries sans fichier) : les appareils ne téléchargent plus tous les épisodes.

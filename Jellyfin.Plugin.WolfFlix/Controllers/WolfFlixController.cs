@@ -922,6 +922,88 @@ public class WolfFlixController : ControllerBase
         return _fiches.EcrireMemo("theme|" + cle, corps) ? Ok() : BadRequest();
     }
 
+    /// <summary>Plusieurs mémos du thème en UNE demande (clés séparées par « | », 20 au plus) : { clé : mémo }.
+    /// Les clés absentes ou trop anciennes ne sont pas dans la réponse.</summary>
+    [HttpGet("Memos")]
+    public ActionResult LireMemos([FromQuery] string cles)
+    {
+        if (string.IsNullOrEmpty(cles) || cles.Length > 6000)
+        {
+            return BadRequest();
+        }
+
+        var sortie = new System.Text.StringBuilder("{");
+        var premier = true;
+        foreach (var cle in cles.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Take(20))
+        {
+            if (cle.Length > 200)
+            {
+                continue;
+            }
+
+            var j = _fiches.LireMemo("theme|" + cle, TimeSpan.FromDays(30));
+            if (j == null)
+            {
+                continue;
+            }
+
+            if (!premier)
+            {
+                sortie.Append(',');
+            }
+
+            premier = false;
+            sortie.Append(System.Text.Json.JsonSerializer.Serialize(cle)).Append(':').Append(j);
+        }
+
+        sortie.Append('}');
+        return Content(sortie.ToString(), "application/json");
+    }
+
+    /// <summary>Enregistre plusieurs mémos du thème d'un coup : { clé : mémo } (20 au plus, 600 Ko chacun).</summary>
+    [HttpPost("Memos")]
+    [Consumes("application/json")]
+    public async Task<ActionResult> EcrireMemos()
+    {
+        using var lecteur = new StreamReader(Request.Body);
+        var corps = await lecteur.ReadToEndAsync().ConfigureAwait(false);
+        if (corps.Length > 6_000_000)
+        {
+            return BadRequest();
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(corps);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return BadRequest();
+            }
+
+            var n = 0;
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (++n > 20)
+                {
+                    break;
+                }
+
+                if (string.IsNullOrEmpty(p.Name) || p.Name.Length > 200)
+                {
+                    continue;
+                }
+
+                _fiches.EcrireMemo("theme|" + p.Name, p.Value.GetRawText());
+            }
+
+            return Ok();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return BadRequest();
+        }
+    }
+
     /// <summary>Corps de « Possede ».</summary>
     public sealed class DemandePossede
     {
@@ -981,10 +1063,13 @@ public class WolfFlixController : ControllerBase
     /// préparées par la tâche, sinon rassemblées maintenant (jusqu'à 4 minutes, gardées ensuite).
     /// </summary>
     [HttpGet("Extras/{id}")]
-    public async Task<ActionResult> Extras([FromRoute] Guid id, CancellationToken annulation)
+    public async Task<ActionResult> Extras([FromRoute] Guid id, [FromQuery] int? attente, CancellationToken annulation)
     {
+        // Le thème 2.40+ demande « attente=4 » : réponse 202 rapide, la recherche continue seule et il redemande plus tard.
+        // Une connexion n'est plus bloquée une minute et demie (sur téléphone, ça gelait tout le reste).
+        var secondes = Math.Clamp(attente ?? 90, 0, 90);
         var t = _preparation.ExtrasPourFiche(id);
-        var fini = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(90), annulation)).ConfigureAwait(false);
+        var fini = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(secondes), annulation)).ConfigureAwait(false);
         if (fini != t)
         {
             return StatusCode(202);
